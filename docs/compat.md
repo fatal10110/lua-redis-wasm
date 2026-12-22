@@ -86,6 +86,11 @@ following, and nothing overrides it:
 | checked first | the engine | the options |
 | text right after a closing quote | `Invalid engine in script shebang` | part of the same argument |
 
+One difference is not emulated. Valkey 9.0 drops every raw `0xff` byte from the
+line before it checks the engine, the options and the flags (seen on x86-64; an
+escaped `"\xff"` is kept). So it can accept a line that `valkey-9.0` rejects, such
+as `flags=no-writes` with a `0xff` byte inside. The engine keeps the byte.
+
 ## Host-Injectable `redis.*` Props
 
 The engine ships **none** of the version-specific `redis.*` members by default (a
