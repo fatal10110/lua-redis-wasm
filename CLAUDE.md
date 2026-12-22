@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 lua-redis-wasm is a WebAssembly-based Redis Lua 5.1 script execution engine for Node.js and browsers. It executes Redis-compatible Lua scripts in JavaScript/TypeScript environments without requiring a live Redis server.
 
-Key features: Redis 7.x Lua 5.1 compatibility by default, Redis 6.2–8.0 / Valkey 8.0–9.0 via compat profiles, binary-safe (null bytes supported), includes standard libraries (cjson, cmsgpack, struct, bit), resource limits via fuel-based instruction counting.
+Key features: Redis Lua 5.1 compatibility, with the `valkey-8.0` behavior by default (Redis wording in some errors), Redis 6.2–8.0 / Valkey 8.0–9.0 via compat profiles, binary-safe (null bytes supported), includes standard libraries (cjson, cmsgpack, struct, bit), resource limits via fuel-based instruction counting.
 
 ## Common Commands
 
@@ -14,11 +14,11 @@ Key features: Redis 7.x Lua 5.1 compatibility by default, Redis 6.2–8.0 / Valk
 # Build
 npm run build           # Full build (WASM + TypeScript)
 npm run build:ts        # TypeScript only (faster for TS changes)
-npm run build:wasm      # WASM only (requires Docker + Emscripten)
+npm run build:wasm      # WASM only (in Docker; the image has Emscripten)
 npm run smoke           # Native C smoke tests (Docker)
 
 # Test
-npm test                # Full test suite (rebuilds WASM first)
+npm test                # All tests; rebuilds WASM but not dist/, so run build:ts first (else the browser-bundle test is skipped or stale)
 npm run test:skip-wasm  # Run tests without rebuilding WASM
 
 # Run a single test file
@@ -96,5 +96,5 @@ type RedisHost = {
 ## Build Requirements
 
 - Node.js >= 22
-- Docker (for WASM build only)
+- Docker (for the WASM build and the native smoke tests)
 - Clone with submodules: `git clone --recursive` (Lua 5.1 sources in vendor/valkey/deps/lua, from the `vendor/valkey` submodule, pinned to a Valkey release tag)
