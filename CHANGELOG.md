@@ -28,6 +28,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   profile follows Valkey 9.0, which words and checks some of them differently.
   `redis-6.2` has no shebangs and keeps the syntax error. See
   [docs/compat.md](docs/compat.md#shebang-lines).
+- **Short coroutines cost fuel** (#75). A coroutine that ended within 1000
+  instructions was never charged, so a script could run without bound in many
+  short ones, whatever `maxFuel` was. `coroutine.create` and `coroutine.wrap`
+  now charge 1000 instructions each, so a script that creates 10,000 coroutines
+  spends the default budget; raise `maxFuel` if it needs more. See
+  [docs/limits.md](docs/limits.md#execution-limits-fuel).
 
 ## [2.1.0] - 2026-09-27
 
