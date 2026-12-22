@@ -45,13 +45,48 @@ module as a bitmask (`set_compat`):
 | `Invalid debug level.` wording (profile only) | `0x20` | on | on | off | off | off |
 | Valkey wording (profile only) | `0x40` | off | off | off | on | off |
 | Valkey 9.0 shebang rules (profile only) | `0x100` | off | off | off | `valkey-9.0` only | off |
+| `%.17g` number arguments (`numberArgFormat: "%.17g"`) | `0x200` | on | `redis-7.0` only | off | off | off |
+| shortest number arguments, integers too (`numberArgFormat: "shortest-no-int"`) | `0x400` | off | off | off | off | off |
 
-Profiles in the same column behave identically, except that `valkey-9.0` reads a
-shebang line differently (see [Shebang lines](#shebang-lines)). With no profile the behavior
+Profiles in the same column behave identically, except that `redis-7.0` formats
+number arguments differently from `redis-7.2` (see
+[Number arguments](#number-arguments)) and `valkey-9.0` reads a shebang line
+differently (see [Shebang lines](#shebang-lines)). With no profile the behavior
 is that of `valkey-8.0`, except for the wording: the `redis.log` arity error
 names `redis.log()` and a bad `redis.call` / `redis.pcall` argument says `Lua
 redis lib command arguments ...`, as in Redis 7.4+. The bits marked
 "profile only" have no `compat` override.
+
+## Number arguments
+
+`redis.call` and `redis.pcall` turn a Lua number argument into text, and the text
+depends on the version. `compat.numberArgFormat` selects it:
+
+| Lua number | `"%.17g"` | `"shortest-no-int"` | `"shortest"` |
+|---|---|---|---|
+| used by | Redis 6.2, 7.0 | Redis 7.2.0–7.2.4 | Redis 7.2.5+, Valkey |
+| profiles | `redis-6.2`, `redis-7.0` | none, override only | all others, and no profile |
+| `3` | `3` | `3` | `3` |
+| `0.1` | `0.10000000000000001` | `0.1` | `0.1` |
+| `1/3` | `0.33333333333333331` | `0.3333333333333333` | `0.3333333333333333` |
+| `1e15` | `1000000000000000` | `1e+15` | `1000000000000000` |
+| `1e17` | `1e+17` | `1e+17` | `100000000000000000` |
+| `2^53` | `9007199254740992` | `9007199254740992` | `9007199254740992` |
+| `2^62` | `4.6116860184273879e+18` | `4611686018427388000` | `4611686018427387904` |
+| `1e-7` | `9.9999999999999995e-08` | `1e-7` | `1e-7` |
+| `-0` | `-0` | `-0` | `0` |
+| `1/0`, `-1/0` | `inf`, `-inf` | `inf`, `-inf` | `inf`, `-inf` |
+| `0/0` | `nan` or `-nan` | `nan` or `-nan` | `nan` or `-nan` |
+
+- `"%.17g"` is C's `printf` format.
+- `"shortest-no-int"` is the shortest text that reads back as the same number.
+- `"shortest"` is the same, except that integral values up to 2^62 in magnitude
+  are plain integers.
+- `redis-7.2` follows 7.2.5 and later. To emulate 7.2.0–7.2.4, use
+  `profile: "redis-7.2"` with `compat: { numberArgFormat: "shortest-no-int" }`.
+- x86-64 servers send `-nan` for `0/0` and `nan` for `-(0/0)`. The engine sends one
+  of each too, but which is which depends on the machine it runs on.
+- `tostring` and `..` do not change: they use Lua's own `%.14g` in every version.
 
 ## Shebang lines
 

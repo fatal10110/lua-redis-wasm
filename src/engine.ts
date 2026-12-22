@@ -71,6 +71,7 @@ import type {
   RedisPropHandler,
   CompatProfile,
   CompatOverrides,
+  NumberArgFormat,
 } from "./types.js";
 import {
   decodePropArgs,
@@ -990,19 +991,28 @@ const COMPAT_LOG_DEBUG_LEVEL = 0x20;
 const COMPAT_VALKEY_WORDING = 0x40;
 const COMPAT_SHEBANG = 0x80;
 const COMPAT_VALKEY9_SHEBANG = 0x100;
+const COMPAT_NUMBER_ARG_17G = 0x200;
+const COMPAT_NUMBER_ARG_NO_INT = 0x400;
+
+/** The bits of each `compat.numberArgFormat` value. */
+const NUMBER_ARG_FORMAT_BITS: Record<NumberArgFormat, number> = {
+  "%.17g": COMPAT_NUMBER_ARG_17G,
+  "shortest-no-int": COMPAT_NUMBER_ARG_NO_INT,
+  shortest: 0,
+};
 
 /**
  * Profile presets -> the Lua behavior flags. Mirrors the
  * Redis/Valkey version matrix (see redis-version-lua-behavior-matrix).
  */
 const COMPAT_PROFILES: Record<CompatProfile, Required<CompatOverrides>> = {
-  "redis-6.2": { print: true, os: false, serverAlias: false, reseedRandom: true, tableErrors: false, shebang: false },
-  "redis-7.0": { print: false, os: false, serverAlias: false, reseedRandom: false, tableErrors: true, shebang: true },
-  "redis-7.2": { print: false, os: false, serverAlias: false, reseedRandom: false, tableErrors: true, shebang: true },
-  "redis-7.4": { print: false, os: true, serverAlias: false, reseedRandom: false, tableErrors: true, shebang: true },
-  "redis-8.0": { print: false, os: true, serverAlias: false, reseedRandom: false, tableErrors: true, shebang: true },
-  "valkey-8.0": { print: false, os: true, serverAlias: true, reseedRandom: false, tableErrors: true, shebang: true },
-  "valkey-9.0": { print: false, os: true, serverAlias: true, reseedRandom: false, tableErrors: true, shebang: true },
+  "redis-6.2": { print: true, os: false, serverAlias: false, reseedRandom: true, tableErrors: false, shebang: false, numberArgFormat: "%.17g" },
+  "redis-7.0": { print: false, os: false, serverAlias: false, reseedRandom: false, tableErrors: true, shebang: true, numberArgFormat: "%.17g" },
+  "redis-7.2": { print: false, os: false, serverAlias: false, reseedRandom: false, tableErrors: true, shebang: true, numberArgFormat: "shortest" },
+  "redis-7.4": { print: false, os: true, serverAlias: false, reseedRandom: false, tableErrors: true, shebang: true, numberArgFormat: "shortest" },
+  "redis-8.0": { print: false, os: true, serverAlias: false, reseedRandom: false, tableErrors: true, shebang: true, numberArgFormat: "shortest" },
+  "valkey-8.0": { print: false, os: true, serverAlias: true, reseedRandom: false, tableErrors: true, shebang: true, numberArgFormat: "shortest" },
+  "valkey-9.0": { print: false, os: true, serverAlias: true, reseedRandom: false, tableErrors: true, shebang: true, numberArgFormat: "shortest" },
 };
 
 // Default when no profile is given: preserve the historical behavior (≈ valkey-8.0).
@@ -1046,10 +1056,8 @@ function resolveCompatFlags(
   profile?: CompatProfile,
   overrides?: CompatOverrides,
 ): number {
-  const merged = {
-    ...(profile ? COMPAT_PROFILES[profile] : COMPAT_DEFAULT),
-    ...overrides,
-  };
+  const base = profile ? COMPAT_PROFILES[profile] : COMPAT_DEFAULT;
+  const merged = { ...base, ...overrides };
   return (
     (merged.print ? COMPAT_PRINT : 0) |
     (merged.os ? COMPAT_OS : 0) |
@@ -1057,8 +1065,22 @@ function resolveCompatFlags(
     (merged.reseedRandom ? COMPAT_RESEED_RANDOM : 0) |
     (merged.tableErrors ? COMPAT_TABLE_ERRORS : 0) |
     (merged.shebang ? COMPAT_SHEBANG : 0) |
+    // An explicit undefined keeps the profile's format. `?.`: an unknown profile
+    // (untyped callers) has no entry and selects no flag.
+    NUMBER_ARG_FORMAT_BITS[merged.numberArgFormat ?? base?.numberArgFormat] |
     (profile ? COMPAT_PROFILE_WORDING[profile] : 0)
   );
+}
+
+/** Rejects an unknown `numberArgFormat`, which would silently select "shortest". */
+function validateCompat(compat: CompatOverrides | undefined): void {
+  const format = compat?.numberArgFormat;
+  if (format !== undefined && !Object.hasOwn(NUMBER_ARG_FORMAT_BITS, format)) {
+    const known = Object.keys(NUMBER_ARG_FORMAT_BITS).map((name) => `"${name}"`);
+    throw new RangeError(
+      `compat.numberArgFormat must be one of ${known.join(", ")}, got ${String(format)}`,
+    );
+  }
 }
 
 const LIMIT_NAMES = ["maxFuel", "maxReplyBytes", "maxArgBytes"] as const;
@@ -1293,6 +1315,7 @@ export class LuaWasmModule {
  */
 export async function load(options: LoadOptions = {}): Promise<LuaWasmModule> {
   validateLimits(options.limits);
+  validateCompat(options.compat);
 
   // Mutable handlers - these will be set by wireHostCallbacks/wireStandaloneCallbacks
   const handlers: MutableHandlers = idleHandlers();

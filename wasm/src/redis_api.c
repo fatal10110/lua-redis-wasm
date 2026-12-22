@@ -33,6 +33,11 @@ static int g_table_errors = 0;
  * strings or integers" for a bad redis.call / redis.pcall argument. */
 static int g_log_debug_level = 0;
 static int g_valkey_wording = 0;
+/* Format of number arguments (compat flags, snapshot by register_redis_api):
+ * "%.17g" (Redis 6.2, 7.0), or the shortest form without the integer path
+ * (Redis 7.2.0-7.2.4). Neither: Redis 7.2.5+ / Valkey, see number_to_arg. */
+static int g_number_arg_17g = 0;
+static int g_number_arg_no_int = 0;
 /* Caller of the redis.call/redis.pcall, or the redisProps host function,
  * currently dispatched to the host: the chunk source (NUL-terminated, NULL when
  * unknown) and line. Read by the host via
@@ -200,16 +205,21 @@ static int double2ll(double d, long long *out) {
   return 0;
 }
 
-#define NUMBER_ARG_BUF 32 /* > fpconv_dtoa's 24 bytes and any %lld */
+#define NUMBER_ARG_BUF 32 /* > fpconv_dtoa's 24 bytes, any %lld and any %.17g */
 
 /* Number argument -> string like luaArgsToRedisArgv in Valkey 8.0's
  * src/script_lua.c, not lua_tolstring (whose "%.14g" loses precision):
  * integral values print as integers (1e15 -> "1000000000000000"), anything
  * else in the shortest round-trip form (fpconv_dtoa: 0.1+0.2 -> "0.30000000000000004",
- * 1e300 -> "1e+300", 1/0 -> "inf"). */
+ * 1e300 -> "1e+300", 1/0 -> "inf"). Redis 7.2.0-7.2.4 had no integer path
+ * (1e15 -> "1e+15", -0 -> "-0"), and Redis 6.2 and 7.0 print "%.17g"
+ * (0.1 -> "0.10000000000000001") (#103). */
 static size_t number_to_arg(lua_Number num, char buf[NUMBER_ARG_BUF]) {
   long long lvalue;
-  if (double2ll((double)num, &lvalue)) {
+  if (g_number_arg_17g) {
+    return (size_t)snprintf(buf, NUMBER_ARG_BUF, "%.17g", (double)num);
+  }
+  if (!g_number_arg_no_int && double2ll((double)num, &lvalue)) {
     return (size_t)snprintf(buf, NUMBER_ARG_BUF, "%lld", lvalue);
   }
   return (size_t)fpconv_dtoa((double)num, buf);
@@ -1085,6 +1095,8 @@ void register_redis_api(lua_State *L) {
   g_table_errors = compat_table_errors();
   g_log_debug_level = compat_log_debug_level();
   g_valkey_wording = compat_valkey_wording();
+  g_number_arg_17g = compat_number_arg_17g();
+  g_number_arg_no_int = compat_number_arg_no_int();
   if (g_table_errors) {
     lua_pushcfunction(L, l_pcall_unwrap);
     lua_setglobal(L, "pcall");

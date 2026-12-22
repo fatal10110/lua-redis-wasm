@@ -33,6 +33,14 @@ int compat_table_errors(void);
 int compat_log_debug_level(void);
 int compat_valkey_wording(void);
 
+/* Format of redis.call / redis.pcall number arguments (COMPAT_NUMBER_ARG_17G /
+ * COMPAT_NUMBER_ARG_NO_INT, defined in runtime.c): "%.17g" (Redis 6.2, 7.0), or
+ * the shortest round-trip form for integral values too (Redis 7.2.0-7.2.4).
+ * Neither: integral values as integers, the rest in the shortest form (Redis
+ * 7.2.5+, Valkey). Snapshot by register_redis_api like compat_table_errors. */
+int compat_number_arg_17g(void);
+int compat_number_arg_no_int(void);
+
 /* The error model register_redis_api snapshot for the current state: non-zero
  * for Redis 7 table errors. */
 int redis_table_errors(void);

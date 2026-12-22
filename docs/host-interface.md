@@ -48,14 +48,14 @@ sets, big numbers, and verbatim strings. Push replies are not representable.
 - A zero-argument `redis.call()` / `redis.pcall()` is delegated to the host
   with an empty `args` array; the host decides the error.
 
-Number arguments are formatted like Redis 7.4+ (`luaArgsToRedisArgv`), not with
-Lua's lossy `%.14g`: integral values up to 2^62 in magnitude as plain integers
-(`1e15` → `1000000000000000`, `-0.0` → `0`), everything else in the shortest
-round-trip form (`0.1+0.2` → `0.30000000000000004`, `1e300` → `1e+300`, `1/0` →
-`inf`, `0/0` → `nan` or `-nan`). This applies whatever the `profile` compat
-option. Older versions differ: Redis 7.2.0–7.2.4 always used the shortest form
-(`1e15` → `1e+15`; 7.2.5+ matches 7.4), and Redis 7.0 and earlier used `%.17g`
-(`3.3` → `3.2999999999999998`).
+Number arguments are formatted like Redis 7.2.5+ and Valkey (`luaArgsToRedisArgv`),
+not with Lua's lossy `%.14g`: integral values up to 2^62 in magnitude as plain
+integers (`1e15` → `1000000000000000`, `-0.0` → `0`), everything else in the
+shortest round-trip form (`0.1+0.2` → `0.30000000000000004`, `1e300` → `1e+300`,
+`1/0` → `inf`, `0/0` → `nan` or `-nan`). The `redis-6.2` and `redis-7.0` profiles
+use `%.17g` as those versions do (`3.3` → `3.2999999999999998`), and
+`compat.numberArgFormat` selects a format directly, including the one of Redis
+7.2.0–7.2.4 (`1e15` → `1e+15`). See [compat.md](compat.md#number-arguments).
 
 ### redisPcall
 - Invoked for `redis.pcall(...)`.

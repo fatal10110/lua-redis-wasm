@@ -18,6 +18,7 @@ export type {
   RedisPropHandler,
   CompatProfile,
   CompatOverrides,
+  NumberArgFormat,
   ScriptFlag
 } from "./types.js";
 import { encodeReplyValue, decodeReply, encodeArgArray } from "./codec.js";

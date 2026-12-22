@@ -140,7 +140,8 @@ data. It has three required callbacks and one optional one:
 Things to know:
 
 - `args` are `Buffer`s; `args[0]` is the command name. Lua numbers arrive
-  formatted the way Redis 7.4+ formats them (`1e15` → `"1000000000000000"`).
+  formatted as the [profile](#pick-a-redisvalkey-compatibility-profile)'s version
+  formats them (by default `1e15` → `"1000000000000000"`).
 - Return a [reply value](#reply-values): `null`, a number, a `Buffer`,
   `{ ok }` for a status reply, `{ err }` for an error, an array, or a RESP3
   type.
@@ -284,13 +285,14 @@ the server you are emulating:
 const engine = await LuaEngine.create({ host, profile: "redis-7.2" });
 ```
 
-| `profile` | `print` | `os` library | `server` alias | Errors inside scripts | `math.random` |
-|---|---|---|---|---|---|
-| `redis-6.2` | yes | no | no | strings | reseeded before every script |
-| `redis-7.0`, `redis-7.2` | no | no | no | `{err=...}` tables | one sequence across scripts |
-| `redis-7.4`, `redis-8.0` | no | yes | no | `{err=...}` tables | one sequence across scripts |
-| `valkey-8.0`, `valkey-9.0` | no | yes | yes | `{err=...}` tables | one sequence across scripts |
-| none (default) | no | yes | yes | `{err=...}` tables | one sequence across scripts |
+| `profile` | `print` | `os` library | `server` alias | Errors inside scripts | `math.random` | `0.1` as a `redis.call` argument |
+|---|---|---|---|---|---|---|
+| `redis-6.2` | yes | no | no | strings | reseeded before every script | `0.10000000000000001` |
+| `redis-7.0` | no | no | no | `{err=...}` tables | one sequence across scripts | `0.10000000000000001` |
+| `redis-7.2` | no | no | no | `{err=...}` tables | one sequence across scripts | `0.1` |
+| `redis-7.4`, `redis-8.0` | no | yes | no | `{err=...}` tables | one sequence across scripts | `0.1` |
+| `valkey-8.0`, `valkey-9.0` | no | yes | yes | `{err=...}` tables | one sequence across scripts | `0.1` |
+| none (default) | no | yes | yes | `{err=...}` tables | one sequence across scripts | `0.1` |
 
 Profiles also pick each version's wording for a few error messages. To change
 a single behavior, add `compat` on top of the profile:
@@ -303,6 +305,7 @@ a single behavior, add `compat` on top of the profile:
 | `reseedRandom` | Reseed `math.random` with 0 before every script. |
 | `tableErrors` | Use Redis 7 error tables (`false` gives Redis 6.2 string errors). |
 | `shebang` | Accept a `#!lua flags=...` first line (every profile but `redis-6.2`). |
+| `numberArgFormat` | Format of `redis.call` number arguments: `"%.17g"` (`redis-6.2`, `redis-7.0`), `"shortest"` (the other profiles), or `"shortest-no-int"` (Redis 7.2.0–7.2.4). |
 
 ```typescript
 // Redis 8.0, but with Redis 6.2 string errors
@@ -541,7 +544,8 @@ function describe(reply: ReplyValue): string {
 Types: `EngineOptions`, `StandaloneOptions`, `LoadOptions`, `EngineLimits`,
 `RedisHost`, `RedisCallHandler`, `RedisCallContext`, `RedisLogHandler`,
 `ReplyValue`, `ReplyError`, `ReplyErrorMeta`, `CompatProfile`, `CompatOverrides`,
-`ScriptFlag`, `RedisProp`, `RedisProps`, `RedisPropHandler`, `RedisPropArg`.
+`NumberArgFormat`, `ScriptFlag`, `RedisProp`, `RedisProps`, `RedisPropHandler`,
+`RedisPropArg`.
 
 ## Included Lua libraries
 
