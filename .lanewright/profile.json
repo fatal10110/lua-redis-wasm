@@ -1,0 +1,11 @@
+{
+  "repo": "fatal10110/lua-redis-wasm",
+  "worktrees": "../lua-redis-wasm-worktrees",
+  "base": "main",
+  "requiredChecks": ["build-and-test"],
+  "worktreeSetup": "git submodule update --init --recursive && npm ci",
+  "text": {
+    "env": "Node.js 22 or later. The WASM build and the native smoke tests run in Docker. The vendor/valkey submodule holds the Lua 5.1 sources and is empty until it is initialized.",
+    "checks": "Run the same steps as .github/workflows/ci.yml, in this order: ./wasm/build/docker-build.sh, ./wasm/build/docker-test.sh, npm ci, npm run build:ts, npm run test:skip-wasm. If Docker is not available, run only npm ci, npm run build:ts and npm run test:skip-wasm, and say in the PR body which steps did not run."
+  }
+}
