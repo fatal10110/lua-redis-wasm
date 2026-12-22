@@ -44,9 +44,11 @@ All limits are enforced by the WASM runtime.
   catches it, it is raised again at the next instruction until it escapes the
   script. No `xpcall` message handler runs for it, and a kill inside a
   coroutine stops the whole script.
-- Known gap (#75): fuel is charged per thread every 1000 instructions, so a
-  coroutine that finishes within 1000 instructions is never charged. Work
-  spread over many short coroutines is not bounded by the budget.
+- Every coroutine costs at least 1000 instructions: `coroutine.create` and
+  `coroutine.wrap` charge the coroutine's first 1000 up front, and it is charged
+  again after each further 1000 it runs. Work spread over many short coroutines
+  is therefore bounded by the budget too; the default one allows just under
+  10,000 coroutines per evaluation.
 
 ## Memory
 - The WASM heap is fixed at 64 MiB, of which 2 MiB is the C stack, leaving

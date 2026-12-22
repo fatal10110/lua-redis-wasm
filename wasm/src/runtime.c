@@ -997,8 +997,8 @@ static void open_allowed_libs(lua_State *L, uint32_t flags) {
 static int g_fuel_killed = 0;
 static uint32_t g_fuel_kill_line = 0;
 
-/* Line of the innermost Lua frame of L (0 if none): the running function,
- * as a hook runs without a frame of its own. */
+/* Line of the innermost Lua frame of L (0 if none): the running function in a
+ * hook, which has no frame of its own; the caller in a C function. */
 static uint32_t current_script_line(lua_State *L) {
   lua_Debug ar;
   for (int level = 0; lua_getstack(L, level, &ar); level++) {
@@ -1009,23 +1009,24 @@ static uint32_t current_script_line(lua_State *L) {
   return 0;
 }
 
-/* Charges FUEL_HOOK_STEP instructions per call and kills the script once the
- * budget is spent. Like Redis's luaMaskCountHook after SCRIPT KILL, the kill
- * then re-hooks the thread to fire on every instruction and line, so the error
- * is raised again right after any pcall that catches it and keeps propagating
- * until it escapes every pcall. Raised only every FUEL_HOOK_STEP instructions,
- * it would always land inside a pcall'd loop and be caught there forever
- * (#38). A coroutine has a hook of its own: when one runs out, the main thread
- * is switched too, so it stops as soon as it resumes. reset_fuel restores the
- * counting hook before the next script.
+static void fuel_hook(lua_State *L, lua_Debug *ar);
+
+/* Charges FUEL_HOOK_STEP instructions and kills the script once the budget is
+ * spent. Called by the count hook and for each new coroutine. Like Redis's
+ * luaMaskCountHook after SCRIPT KILL, the kill then re-hooks the thread to fire
+ * on every instruction and line, so the error is raised again right after any
+ * pcall that catches it and keeps propagating until it escapes every pcall.
+ * Raised only every FUEL_HOOK_STEP instructions, it would always land inside a
+ * pcall'd loop and be caught there forever (#38). A coroutine has a hook of its
+ * own: when one runs out, the main thread is switched too, so it stops as soon
+ * as it resumes. reset_fuel restores the counting hook before the next script.
  *
  * No message handler runs for the kill (errfunc is cleared; luaD_pcall
  * restores it on unwind): xpcall just returns false, and the next instruction
  * raises again. A handler would run with hooks disabled (an error raised from
  * a hook keeps them off until it is caught), so it could loop forever, and
  * run_script's own handler is not needed as the kill line is recorded here. */
-static void fuel_hook(lua_State *L, lua_Debug *ar) {
-  (void)ar;
+static void charge_fuel_step(lua_State *L) {
   if (!g_fuel_killed) {
     g_fuel_remaining -= FUEL_HOOK_STEP;
     if (g_fuel_remaining > 0) {
@@ -1042,6 +1043,51 @@ static void fuel_hook(lua_State *L, lua_Debug *ar) {
   }
   L->errfunc = 0;
   redis_raise_error(L, FUEL_KILL_MSG());
+}
+
+static void fuel_hook(lua_State *L, lua_Debug *ar) {
+  (void)ar;
+  charge_fuel_step(L);
+}
+
+/* coroutine.create and coroutine.wrap of the vendored lbaselib.c, where they
+ * are static; read from the coroutine table by charge_coroutines. */
+static lua_CFunction g_co_create = NULL;
+static lua_CFunction g_co_wrap = NULL;
+
+/* A new thread starts with a full hook count, so the hook alone never charges
+ * a coroutine that ends (or is dropped) within FUEL_HOOK_STEP instructions,
+ * and a script could do unbounded work in short coroutines (#75). Each
+ * coroutine therefore pays for its first step when it is created.
+ *
+ * The original runs in this function's own call frame, so its argument errors
+ * name the function and line as before; a call it rejects is not charged. */
+static int charged_co_create(lua_State *L) {
+  int results = g_co_create(L);
+  charge_fuel_step(L);
+  return results;
+}
+
+static int charged_co_wrap(lua_State *L) {
+  int results = g_co_wrap(L);
+  charge_fuel_step(L);
+  return results;
+}
+
+/* Replaces the entries in the coroutine table. Must run after luaopen_base and
+ * before enable_globals_protection makes the table readonly. */
+static void charge_coroutines(lua_State *L) {
+  lua_getglobal(L, "coroutine");
+  lua_getfield(L, -1, "create");
+  g_co_create = lua_tocfunction(L, -1);
+  lua_getfield(L, -2, "wrap");
+  g_co_wrap = lua_tocfunction(L, -1);
+  lua_pop(L, 2);
+  lua_pushcfunction(L, charged_co_create);
+  lua_setfield(L, -2, "create");
+  lua_pushcfunction(L, charged_co_wrap);
+  lua_setfield(L, -2, "wrap");
+  lua_pop(L, 1);
 }
 
 static void reset_fuel(void) {
@@ -1234,6 +1280,7 @@ static int setup_state_body(lua_State *L) {
   SetupCtx *ctx = (SetupCtx *)lua_touserdata(L, 1);
   lua_settop(L, 0);
   open_allowed_libs(L, g_compat_flags);
+  charge_coroutines(L);
   register_redis_math(L);
   register_redis_api(L);
   if (ctx->props && apply_redis_props(L, ctx->props, ctx->props_len) != 0) {
