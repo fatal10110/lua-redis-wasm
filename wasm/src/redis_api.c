@@ -33,10 +33,11 @@ static int g_table_errors = 0;
  * strings or integers" for a bad redis.call / redis.pcall argument. */
 static int g_log_debug_level = 0;
 static int g_valkey_wording = 0;
-/* Caller of the redis.call/redis.pcall currently dispatched to the host: the
- * chunk source (NUL-terminated, NULL when unknown) and line. Read by the host
- * via current_call_source()/current_call_line() from inside its callback, e.g.
- * to build Redis 6.2's "<source>: <line>: " pcall error prefix. */
+/* Caller of the redis.call/redis.pcall, or the redisProps host function,
+ * currently dispatched to the host: the chunk source (NUL-terminated, NULL when
+ * unknown) and line. Read by the host via
+ * current_call_source()/current_call_line() from inside its callback, e.g. to
+ * build Redis 6.2's "<source>: <line>: " pcall error prefix. */
 static const char *g_call_source = NULL;
 static int32_t g_call_line = 0;
 
@@ -46,6 +47,11 @@ uint32_t current_call_source(void) {
 
 int32_t current_call_line(void) {
   return g_call_line;
+}
+
+static void clear_caller(void) {
+  g_call_source = NULL;
+  g_call_line = 0;
 }
 
 int redis_table_errors(void) {
@@ -299,7 +305,9 @@ static int push_error_reply(lua_State *L, const char *err, size_t len) {
   luaL_pushresult(&b);
   size_t out_len = 0;
   const char *out = lua_tolstring(L, -1, &out_len);
-  return push_error_table(L, (const uint8_t *)out, (uint32_t)out_len);
+  push_error_table(L, (const uint8_t *)out, (uint32_t)out_len);
+  lua_remove(L, -2); /* the message: decode_reply stores exactly one value */
+  return 1;
 }
 
 /* Pushes (does not raise) the error table for a bad call to a redis.*
@@ -551,6 +559,34 @@ static int decode_reply_protected(lua_State *L) {
   return decode_reply(L, ctx->buf, ctx->len, &offset, ctx->raise_on_error, 0);
 }
 
+/* Records the caller exactly as Redis 6.2's luaPushError does: stack level 1
+ * as-is, without skipping C frames, so pcall(redis.pcall, ...) reports
+ * "=[C]" and line -1. ar.source stays valid for the duration of the call. */
+static void record_caller(lua_State *L) {
+  lua_Debug ar;
+  clear_caller();
+  if (lua_getstack(L, 1, &ar) && lua_getinfo(L, "Sl", &ar)) {
+    g_call_source = ar.source;
+    g_call_line = (int32_t)ar.currentline;
+  }
+}
+
+/* Decodes a host reply and frees it. Decoding runs in protected mode so the
+ * reply is freed before any error (command error, nil table key, decode
+ * failure) propagates to the script. Upvalue 1 of the running C function must
+ * be decode_reply_protected (created once, so this allocates no closure). */
+static int push_host_reply(lua_State *L, PtrLen reply, int raise_on_error) {
+  DecodeCtx ctx = {(const uint8_t *)(uintptr_t)reply.ptr, reply.len, raise_on_error};
+  lua_pushvalue(L, lua_upvalueindex(1));
+  lua_pushlightuserdata(L, &ctx);
+  int status = lua_pcall(L, 1, 1, 0);
+  free_mem(reply.ptr);
+  if (status != 0) {
+    return lua_error(L);
+  }
+  return 1;
+}
+
 static int redis_call_common(lua_State *L, int raise_on_error) {
   int argc = lua_gettop(L);
   /* A zero-arg redis.call()/redis.pcall() is dispatched to the host with an
@@ -561,35 +597,15 @@ static int redis_call_common(lua_State *L, int raise_on_error) {
     free(ab.data);
     return bad_command_args(L, raise_on_error);
   }
-  /* Record the caller exactly as Redis 6.2's luaPushError does: stack level 1
-   * as-is, without skipping C frames, so pcall(redis.pcall, ...) reports
-   * "=[C]" and line -1. ar.source stays valid for the duration of the call. */
-  lua_Debug ar;
-  g_call_source = NULL;
-  g_call_line = 0;
-  if (lua_getstack(L, 1, &ar) && lua_getinfo(L, "Sl", &ar)) {
-    g_call_source = ar.source;
-    g_call_line = (int32_t)ar.currentline;
-  }
+  record_caller(L);
   PtrLen reply = raise_on_error ? host_redis_call((uint32_t)(uintptr_t)ab.data, (uint32_t)ab.len)
                                 : host_redis_pcall((uint32_t)(uintptr_t)ab.data, (uint32_t)ab.len);
-  g_call_source = NULL;
-  g_call_line = 0;
+  clear_caller();
   free(ab.data);
   if (reply.ptr == 0 || reply.len == 0) {
     return raise_api_error(L, "empty reply from host");
   }
-  /* Decode in protected mode so the host reply is freed before any error
-   * (command error, nil table key, decode failure) propagates to the script. */
-  DecodeCtx ctx = {(const uint8_t *)(uintptr_t)reply.ptr, reply.len, raise_on_error};
-  lua_pushvalue(L, lua_upvalueindex(1)); /* decode_reply_protected, created once */
-  lua_pushlightuserdata(L, &ctx);
-  int status = lua_pcall(L, 1, 1, 0);
-  free_mem(reply.ptr);
-  if (status != 0) {
-    return lua_error(L);
-  }
-  return 1;
+  return push_host_reply(L, reply, raise_on_error);
 }
 
 static int l_redis_call(lua_State *L) {
@@ -637,22 +653,21 @@ static int has_error_code(const char *msg, size_t len) {
   return 0;
 }
 
-/* Raises the failure returned by a void-result host import (log, setresp) as
- * a normal Lua error. See the host import contract in abi.h. The message is
- * copied into Lua in protected mode so a memory error cannot skip freeing the
- * host's buffer; if the copy fails, that memory error is raised instead.
+/* Raises a host error message (a failed log / setresp, or the error reply of a
+ * redisProps host function) as a normal Lua error. `msg` lies in the host's
+ * buffer `owned`, which is freed here. The message is copied into Lua in
+ * protected mode so a memory error cannot skip freeing that buffer; if the copy
+ * fails, that memory error is raised instead.
  * With table errors it is raised like a host exception thrown from redis.call
  * (#93): the generic ERR code is added when the message has none, and the
  * error is push_error_reply's {err="CODE message"} table, so a message that
  * starts with "ERR " is not reported as "ERR ERR ...". Without table errors
  * the message is raised as the string it is, like a Redis 6.2 host error. */
-static int raise_host_failure(lua_State *L, PtrLen failure) {
-  if (failure.ptr == 0) {
-    return raise_api_error(L, "host callback failed");
-  }
-  HostFailure copy = {(const char *)(uintptr_t)failure.ptr, failure.len};
+static int raise_host_message(lua_State *L, uint32_t owned, const char *msg_bytes,
+                              size_t msg_len) {
+  HostFailure copy = {msg_bytes, msg_len};
   int status = lua_cpcall(L, stash_host_failure, &copy);
-  free_mem(failure.ptr);
+  free_mem(owned);
   if (status != 0) {
     return lua_error(L); /* the memory error is on the stack */
   }
@@ -676,6 +691,15 @@ static int raise_host_failure(lua_State *L, PtrLen failure) {
   }
   push_error_reply(L, msg, len); /* the message stays below it on the stack */
   return lua_error(L);
+}
+
+/* Raises the failure returned by a void-result host import (log, setresp). See
+ * the host import contract in abi.h. */
+static int raise_host_failure(lua_State *L, PtrLen failure) {
+  if (failure.ptr == 0) {
+    return raise_api_error(L, "host callback failed");
+  }
+  return raise_host_message(L, failure.ptr, (const char *)(uintptr_t)failure.ptr, failure.len);
 }
 
 /* redis.log(level, ...). Mirrors Redis's luaLogCommand (src/script_lua.c): the
@@ -858,13 +882,81 @@ static int l_noop(lua_State *L) {
   return 0;
 }
 
-/* redisProps wire kinds/value types. Mirrors src/codec.ts. */
+/* redisProps wire kinds/value types. Mirrors src/codec.ts. The value types also
+ * encode the arguments of a host function (encode_prop_args). */
 #define PROP_KIND_FIELD 0
 #define PROP_KIND_STUB 1
 #define PROP_VTYPE_NONE 0
 #define PROP_VTYPE_BOOL 1
 #define PROP_VTYPE_NUMBER 2
 #define PROP_VTYPE_STRING 3
+#define PROP_VTYPE_HOST_FN 4 /* props blob only: u32 id of a host function */
+#define PROP_VTYPE_OTHER 5   /* arguments only: the type name of any other value */
+
+/* Encodes the running function's arguments with their Lua types, unlike
+ * encode_args: a function of the redis table such as set_repl counts its
+ * arguments and accepts any value (Redis reads them with lua_gettop and
+ * lua_tonumber), so what to reject is up to the host. Raises nothing. */
+static int encode_prop_args(lua_State *L, int argc, ArgBuffer *ab) {
+  ab_init(ab, (uint32_t)argc);
+  if (!ab->data) {
+    return -1;
+  }
+  for (int i = 1; i <= argc; i++) {
+    int type = lua_type(L, i);
+    uint8_t vtype = type == LUA_TNIL       ? PROP_VTYPE_NONE
+                    : type == LUA_TBOOLEAN ? PROP_VTYPE_BOOL
+                    : type == LUA_TNUMBER  ? PROP_VTYPE_NUMBER
+                    : type == LUA_TSTRING  ? PROP_VTYPE_STRING
+                                           : PROP_VTYPE_OTHER;
+    int rc = ab_append(ab, &vtype, 1);
+    if (rc == 0 && vtype == PROP_VTYPE_BOOL) {
+      uint8_t value = (uint8_t)lua_toboolean(L, i);
+      rc = ab_append(ab, &value, 1);
+    } else if (rc == 0 && vtype == PROP_VTYPE_NUMBER) {
+      double value = (double)lua_tonumber(L, i);
+      rc = ab_append(ab, &value, sizeof(value)); /* wasm is little-endian */
+    } else if (rc == 0 && vtype == PROP_VTYPE_STRING) {
+      size_t len = 0;
+      const char *value = lua_tolstring(L, i, &len);
+      rc = ab_append_string(ab, value, len);
+    } else if (rc == 0 && vtype == PROP_VTYPE_OTHER) {
+      const char *name = lua_typename(L, type);
+      rc = ab_append_string(ab, name, strlen(name));
+    }
+    if (rc != 0) {
+      return -1;
+    }
+  }
+  return 0;
+}
+
+/* A redisProps host function: upvalue 1 is decode_reply_protected, upvalue 2
+ * the function's id. An error reply is raised as the redis.* functions raise
+ * their own errors (luaPushError + luaError in Redis 7.0+, a bare string in 6.2;
+ * see raise_host_message), not as a command error of redis.call. Any other reply
+ * is converted like a redis.pcall reply, so an error inside an array stays a
+ * table. */
+static int l_host_prop(lua_State *L) {
+  ArgBuffer ab;
+  if (encode_prop_args(L, lua_gettop(L), &ab) != 0) {
+    free(ab.data);
+    return raise_api_error(L, "not enough memory");
+  }
+  uint32_t id = (uint32_t)lua_tonumber(L, lua_upvalueindex(2));
+  record_caller(L);
+  PtrLen reply = host_redis_prop_call(id, (uint32_t)(uintptr_t)ab.data, (uint32_t)ab.len);
+  clear_caller();
+  free(ab.data);
+  if (reply.ptr == 0) {
+    return reply.len == 0 ? 0 : raise_api_error(L, "host callback failed");
+  }
+  const uint8_t *buf = (const uint8_t *)(uintptr_t)reply.ptr;
+  if (reply.len >= 5 && buf[0] == REPLY_ERROR && read_u32_le(buf + 1) <= reply.len - 5) {
+    return raise_host_message(L, reply.ptr, (const char *)buf + 5, read_u32_le(buf + 1));
+  }
+  return push_host_reply(L, reply, 0);
+}
 
 int apply_redis_props(lua_State *L, const uint8_t *buf, size_t len) {
   if (len < 4) {
@@ -926,14 +1018,22 @@ int apply_redis_props(lua_State *L, const uint8_t *buf, size_t len) {
         off += vlen;
         break;
       }
+      case PROP_VTYPE_HOST_FN:
+        if (kind != PROP_KIND_STUB || off > len || 4 > len - off) { lua_pop(L, 1); return -1; }
+        lua_pushcfunction(L, decode_reply_protected);
+        lua_pushnumber(L, (lua_Number)read_u32_le(buf + off));
+        lua_pushcclosure(L, l_host_prop, 2);
+        off += 4;
+        break;
       default:
         /* Pops the redis table itself; nothing else is on the stack here. */
         lua_pop(L, 1);
         return -1;
     }
 
-    /* Stack: [redis, value]. For a stub, replace value with a closure. */
-    if (kind == PROP_KIND_STUB) {
+    /* Stack: [redis, value]. For a stub, replace value with a closure (a host
+     * function already is one). */
+    if (kind == PROP_KIND_STUB && vtype != PROP_VTYPE_HOST_FN) {
       if (vtype == PROP_VTYPE_NONE) {
         lua_pop(L, 1); /* drop the nil placeholder */
         lua_pushcclosure(L, l_noop, 0);

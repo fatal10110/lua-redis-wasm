@@ -10,6 +10,8 @@ section is the short version.
 - All arguments are binary-safe and passed as `Buffer` values.
 - Replies must be shaped as Redis-compatible reply values (`ReplyValue`).
 - Host callbacks run synchronously, inside the running script.
+- `redisProps` can add host functions to the `redis` table (see
+  [Host functions on the `redis` table](#host-functions-on-the-redis-table)).
 
 ## RedisHost
 
@@ -62,8 +64,8 @@ option. Older versions differ: Redis 7.2.0–7.2.4 always used the shortest form
   Redis. A throw is still caught and returned to the script as an error table.
 
 ### Call context
-Both handlers receive `ctx: { source, line }`, the caller of
-`redis.call`/`redis.pcall` exactly as Redis 6.2's `luaPushError` sees it (stack
+Both handlers, and `redisProps` host functions, receive `ctx: { source, line }`,
+the caller of `redis.call`/`redis.pcall` or of the function, exactly as Redis 6.2's `luaPushError` sees it (stack
 level 1): `source` (a `Buffer`) is `"@user_script"` for the script, the chunk
 for `loadstring` code, or `"=[C]"` (line `-1`) for a C caller such as
 `pcall(redis.pcall, ...)`. `source` is empty when unknown.
@@ -121,6 +123,9 @@ A host callback never breaks the engine:
   `ERR log sink down`, `ERR x` and `WRONGTYPE x` kept), so the host never gets
   `ERR ERR`; with `redis-6.2` as the message itself. A throwing `onSetResp`
   also leaves the protocol unchanged.
+- A throw from a `redisProps` host function, or a malformed reply, is raised in
+  the script the same way (see
+  [below](#host-functions-on-the-redis-table)).
 
 If an exception still escapes the WASM module, the engine becomes unusable; see
 [errors.md](errors.md#exceptions-thrown-by-the-engine).
@@ -132,6 +137,74 @@ is running, `eval` / `evalWithArgs` / `compile` reply
 refuses `EVAL` and `SCRIPT LOAD` from inside a script), and `reset()` /
 `dispose()` throw. Use a second engine, or run the script after the current
 one returns.
+
+## Host functions on the `redis` table
+
+`redisProps` adds members to the `redis` table that the engine does not define.
+Besides constants (`{ value }`) and stubs (`{ returns }`), a member can be a
+host function, for one that checks its arguments or depends on what the script
+did:
+
+```ts
+export type RedisPropArg =
+  | null | boolean | number | Buffer
+  | { type: "table" | "function" | "thread" | "userdata" };
+
+export type RedisPropHandler =
+  (args: RedisPropArg[], ctx: RedisCallContext) => ReplyValue | void;
+
+// redisProps: { name: { call: RedisPropHandler } }
+```
+
+For example, `set_repl` as in Redis 7.2+, and `replicate_commands` as in Redis
+6.2, where it returns false once the script has written:
+
+```ts
+let written = false; // set by redisCall / redisPcall, cleared before each eval
+
+const engine = await LuaEngine.create({
+  host,
+  redisProps: {
+    set_repl: {
+      call(args) {
+        if (args.length !== 1) {
+          throw new Error("redis.set_repl() requires one argument.");
+        }
+        // Redis reads the flags with lua_tonumber: a value that is not a number is 0.
+        const flags = Buffer.isBuffer(args[0]) ? Number(args[0].toString()) : args[0];
+        if (typeof flags === "number" && (Math.trunc(flags) & ~3) !== 0) {
+          throw new Error(
+            "Invalid replication flags. Use REPL_AOF, REPL_REPLICA, REPL_ALL or REPL_NONE.",
+          );
+        }
+      },
+    },
+    replicate_commands: { call: () => !written },
+  },
+});
+```
+
+- `args` has every argument of the Lua call, with its type: `null` for `nil`, a
+  number as it is (a Lua number is a double), a `Buffer` for a string. A table,
+  function, thread or userdata has no JavaScript form and arrives as its type
+  name, `{ type: "table" }`. Unlike `redis.call`, the engine rejects no argument.
+- `ctx` is the caller, as in [Call context](#call-context).
+- The result is converted like a `redis.pcall` reply, so `null` is `false` (`nil`
+  after `redis.setresp(3)`), and an error inside an array or a map is an error
+  table. A function that returns `undefined` returns no value to Lua, like Redis's
+  `set_repl`.
+- An error is raised in the script like the ones of `redis.log` or
+  `redis.setresp`, whether the function returns `{ err }` or throws. In the Redis
+  7 error model it is an `{err=...}` table, with `ERR` added when the message has
+  no code; with `redis-6.2` it is the message itself, with nothing added. So one
+  message without a code fits every version. Uncaught, it reaches the host with
+  code `ERR` and the script line in `meta.line`.
+- A malformed reply is raised the same way, with the encoder's message. A promise
+  is a malformed reply: the function must be synchronous.
+- [Nested evaluation](#nested-evaluation) applies here too.
+- The functions belong to the module, not to `RedisHost`: they also work in a
+  standalone engine, and stay after `engine.reset()`. They are read once, when
+  the module is loaded.
 
 ## SCRIPT LOAD and compile
 

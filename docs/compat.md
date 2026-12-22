@@ -101,13 +101,17 @@ etc. do not exist unless the host adds them. A host that needs them supplies the
 - `REDIS_VERSION`, `REDIS_VERSION_NUM` — version constants.
 - `REPL_ALL`, `REPL_AOF`, `REPL_SLAVE`, `REPL_REPLICA`, `REPL_NONE` — replication
   flag constants.
-- `replicate_commands` — stub function, typically `{ returns: true }`.
+- `replicate_commands` — stub function, typically `{ returns: true }`. Redis 6.2
+  returns false once the script has written; that takes a host function (`{ call }`).
 - `set_repl` / `get_repl` — stub functions, typically `{ returns: null }` (noop) /
-  `{ returns: <flag> }`.
+  `{ returns: <flag> }`. Redis's `set_repl` checks its argument; to do the same, use
+  `{ call }`.
 
-`redisProps` supports two shapes per member: `{ value }` for a constant field, or
+`redisProps` supports three shapes per member: `{ value }` for a constant field,
 `{ returns }` for a stub function that ignores its arguments and returns the given
-constant (`returns: null` makes it return nothing). `server`, where the profile
+constant (`returns: null` makes it return nothing), or `{ call }` for a host
+function that gets the Lua arguments (see
+[host-interface.md](host-interface.md#host-functions-on-the-redis-table)). `server`, where the profile
 enables it (`serverAlias`), is an alias of `redis` (same table, same injected
 props) — it is not configured through `redisProps`. Numeric values follow
 Redis's number semantics: a Lua number returned from a script is truncated to

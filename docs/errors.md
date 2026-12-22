@@ -192,7 +192,9 @@ same model: `{err='ERR ...'}` tables in the Redis 7 model, bare strings with
 like one thrown by `redisCall`: in the Redis 7 model as an `{err=...}` table,
 with the `ERR` code added when its message has none (`log sink down` →
 `ERR log sink down`, `WRONGTYPE x` kept), and with `redis-6.2` as the message
-itself. The fuel-limit kill cannot be caught, and the `unknown error` fallback
+itself. So is an error thrown or returned by a `redisProps` host function (see
+[host-interface.md](host-interface.md#host-functions-on-the-redis-table)).
+The fuel-limit kill cannot be caught, and the `unknown error` fallback
 exists only for an uncaught error table; both reach the host as code `ERR` and
 their bare message.
 

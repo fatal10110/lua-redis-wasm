@@ -8,9 +8,10 @@ import {
   encodeReplyValue,
   decodeReply,
   encodeArgArray,
-  encodeRedisProps
+  encodeRedisProps,
+  decodePropArgs
 } from "../src/codec.js";
-import type { RedisProps, ReplyValue } from "../src/types.js";
+import type { RedisPropHandler, RedisProps, ReplyValue } from "../src/types.js";
 
 // -----------------------------------------------------------------------------
 // ensureBuffer tests
@@ -478,4 +479,61 @@ test("encodeRedisProps: throws when an entry has both value and returns", () => 
     () => encodeRedisProps({ X: { value: 1, returns: 2 } as never }),
     TypeError,
   );
+});
+
+test("encodeRedisProps: encodes a host function as its id and collects it, bound to its prop", () => {
+  const functions: RedisPropHandler[] = [];
+  const prop = {
+    value2: 7,
+    call(): number {
+      return this.value2;
+    },
+  };
+  const buf = encodeRedisProps({ a: { call: () => 1 }, bb: prop }, functions);
+  assert.deepEqual(
+    [...buf],
+    [
+      ...[2, 0, 0, 0],
+      ...[1, 0, 0, 0, 0x61, 1, 4, 0, 0, 0, 0], // kind stub, vtype host function, id 0
+      ...[2, 0, 0, 0, 0x62, 0x62, 1, 4, 1, 0, 0, 0], // id 1
+    ],
+  );
+  const ctx = { source: Buffer.alloc(0), line: 0 };
+  assert.deepEqual(functions.map((fn) => fn([], ctx)), [1, 7]);
+});
+
+test("encodeRedisProps: throws when call is not a function or not alone", () => {
+  assert.throws(() => encodeRedisProps({ X: { call: 1 } as never }), TypeError);
+  assert.throws(
+    () => encodeRedisProps({ X: { call: () => 1, returns: 2 } as never }),
+    TypeError,
+  );
+});
+
+test("decodePropArgs: decodes each value type", () => {
+  const number = Buffer.alloc(8);
+  number.writeDoubleLE(1.5, 0);
+  const encoded = Buffer.concat([
+    Buffer.from([5, 0, 0, 0]),
+    Buffer.from([0]),
+    Buffer.from([1, 1]),
+    Buffer.from([2]),
+    number,
+    Buffer.from([3, 2, 0, 0, 0, 0x00, 0xff]),
+    Buffer.from([5, 5, 0, 0, 0]),
+    Buffer.from("table"),
+  ]);
+  assert.deepEqual(decodePropArgs(encoded), [
+    null,
+    true,
+    1.5,
+    Buffer.from([0x00, 0xff]),
+    { type: "table" },
+  ]);
+});
+
+test("decodePropArgs: throws on truncated input and on an unknown type", () => {
+  assert.throws(() => decodePropArgs(Buffer.from([1, 0, 0, 0])), RangeError);
+  assert.throws(() => decodePropArgs(Buffer.from([1, 0, 0, 0, 3, 9, 0, 0, 0, 1])), /truncated/);
+  assert.throws(() => decodePropArgs(Buffer.from([1, 0, 0, 0, 4])), /Unknown/);
 });

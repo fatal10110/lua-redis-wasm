@@ -39,7 +39,12 @@
  * @module codec
  */
 
-import type { ReplyValue, RedisProps } from "./types.js";
+import type {
+  ReplyValue,
+  RedisPropArg,
+  RedisPropHandler,
+  RedisProps,
+} from "./types.js";
 
 /** Reply type tag: null/nil value. Wire format: [0x00][0x00000000] */
 const REPLY_NULL = 0x00;
@@ -159,11 +164,15 @@ const REPLY_VERBATIM = 0x0c;
 const PROP_KIND_FIELD = 0;
 const PROP_KIND_STUB = 1;
 
-/** redisProps wire value types. */
+/** redisProps wire value types, also used for the arguments of a host function. */
 const PROP_VTYPE_NONE = 0;
 const PROP_VTYPE_BOOL = 1;
 const PROP_VTYPE_NUMBER = 2;
 const PROP_VTYPE_STRING = 3;
+/** Props blob only: the u32 id of a host function. */
+const PROP_VTYPE_HOST_FN = 4;
+/** Host function arguments only: the type name of a value with no other type. */
+const PROP_VTYPE_OTHER = 5;
 
 /**
  * Splits a raw error payload (`CODE message`) into a structured error reply.
@@ -609,13 +618,21 @@ export function encodeArgArray(
  * per entry:
  *   [name_len: u32][name bytes]
  *   [kind: u8]    // 0 = field, 1 = stub function
- *   [vtype: u8]   // 0 = none(nil), 1 = bool, 2 = number(f64), 3 = string
+ *   [vtype: u8]   // 0 = none(nil), 1 = bool, 2 = number(f64), 3 = string,
+ *                 // 4 = host function (kind 1 only)
  *   [payload]     // bool: u8 | number: f64le | string: u32 len + bytes | none: (empty)
+ *                 // host function: u32 id, its index in `functions`
  * ```
  *
- * @throws TypeError if an entry does not have exactly one of `value` / `returns`.
+ * @param props - The props to encode
+ * @param functions - Receives the function of each `{ call }` prop, bound to it
+ * @throws TypeError if an entry does not have exactly one of `value` / `returns`
+ *   / `call`, or its value has the wrong type.
  */
-export function encodeRedisProps(props: RedisProps | undefined): Buffer {
+export function encodeRedisProps(
+  props: RedisProps | undefined,
+  functions: RedisPropHandler[] = [],
+): Buffer {
   const names = props ? Object.keys(props) : [];
   const header = Buffer.alloc(4);
   header.writeUInt32LE(names.length, 0);
@@ -625,9 +642,10 @@ export function encodeRedisProps(props: RedisProps | undefined): Buffer {
     const prop = props![name] as Record<string, unknown>;
     const hasValue = Object.prototype.hasOwnProperty.call(prop, "value");
     const hasReturns = Object.prototype.hasOwnProperty.call(prop, "returns");
-    if (hasValue === hasReturns) {
+    const hasCall = Object.prototype.hasOwnProperty.call(prop, "call");
+    if (Number(hasValue) + Number(hasReturns) + Number(hasCall) !== 1) {
       throw new TypeError(
-        `redisProps["${name}"] must have exactly one of "value" or "returns"`,
+        `redisProps["${name}"] must have exactly one of "value", "returns" or "call"`,
       );
     }
 
@@ -636,6 +654,19 @@ export function encodeRedisProps(props: RedisProps | undefined): Buffer {
     nameHeader.writeUInt32LE(nameBuf.length, 0);
     parts.push(nameHeader, nameBuf);
 
+    if (hasCall) {
+      if (typeof prop.call !== "function") {
+        throw new TypeError(`redisProps["${name}"].call must be a function`);
+      }
+      const entry = Buffer.alloc(2 + 4);
+      entry[0] = PROP_KIND_STUB;
+      entry[1] = PROP_VTYPE_HOST_FN;
+      entry.writeUInt32LE(functions.length, 2);
+      functions.push((prop.call as RedisPropHandler).bind(prop));
+      parts.push(entry);
+      continue;
+    }
+
     const kind = hasValue ? PROP_KIND_FIELD : PROP_KIND_STUB;
     const raw = hasValue ? prop.value : prop.returns;
     parts.push(Buffer.from([kind]));
@@ -643,6 +674,52 @@ export function encodeRedisProps(props: RedisProps | undefined): Buffer {
   }
 
   return Buffer.concat(parts);
+}
+
+/**
+ * Decodes the arguments of a redisProps host function: `[count: u32]`, then a
+ * `[vtype: u8][payload]` per argument as in {@link encodeRedisProps}, where
+ * vtype 5 is a value with no JavaScript form and holds its Lua type name.
+ *
+ * The returned Buffers are views of `buffer`.
+ */
+export function decodePropArgs(buffer: Buffer): RedisPropArg[] {
+  const count = buffer.readUInt32LE(0);
+  const args: RedisPropArg[] = [];
+  let offset = 4;
+  const bytes = (): Buffer => {
+    const start = offset + 4;
+    const end = start + buffer.readUInt32LE(offset);
+    if (end > buffer.length) {
+      throw new Error("redisProps arguments are truncated");
+    }
+    offset = end;
+    return buffer.subarray(start, end);
+  };
+  for (let i = 0; i < count; i++) {
+    const vtype = buffer.readUInt8(offset++);
+    switch (vtype) {
+      case PROP_VTYPE_NONE:
+        args.push(null);
+        break;
+      case PROP_VTYPE_BOOL:
+        args.push(buffer.readUInt8(offset++) !== 0);
+        break;
+      case PROP_VTYPE_NUMBER:
+        args.push(buffer.readDoubleLE(offset));
+        offset += 8;
+        break;
+      case PROP_VTYPE_STRING:
+        args.push(bytes());
+        break;
+      case PROP_VTYPE_OTHER:
+        args.push({ type: bytes().toString("latin1") } as RedisPropArg);
+        break;
+      default:
+        throw new Error(`Unknown redisProps argument type: ${vtype}`);
+    }
+  }
+  return args;
 }
 
 /** Encodes the [vtype][payload] portion of one prop value. */

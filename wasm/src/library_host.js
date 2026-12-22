@@ -29,4 +29,7 @@ addToLibrary({
   host_redis_props: () => {
     throw new Error('lua-redis-wasm: host import "host_redis_props" was not provided by the loader');
   },
+  host_redis_prop_call: () => {
+    throw new Error('lua-redis-wasm: host import "host_redis_prop_call" was not provided by the loader');
+  },
 });

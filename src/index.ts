@@ -14,6 +14,8 @@ export type {
   StandaloneOptions,
   RedisProp,
   RedisProps,
+  RedisPropArg,
+  RedisPropHandler,
   CompatProfile,
   CompatOverrides,
   ScriptFlag

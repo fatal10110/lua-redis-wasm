@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#define REDIS_LUA_WASM_ABI_VERSION 5
+#define REDIS_LUA_WASM_ABI_VERSION 6
 
 #ifdef __cplusplus
 extern "C" {
@@ -117,6 +117,12 @@ HOST_IMPORT(host_redis_log) PtrLen host_redis_log(uint32_t level, uint32_t ptr, 
 HOST_IMPORT(host_redis_setresp) PtrLen host_redis_setresp(uint32_t version);
 HOST_IMPORT(host_sha1hex) PtrLen host_sha1hex(uint32_t ptr, uint32_t len);
 HOST_IMPORT(host_redis_props) PtrLen host_redis_props(void);
+/* Calls host function `id` of the props blob with encoded Lua values (see
+ * docs/abi.md, redisProps encoding). {0,0}: it returned no value. ptr == 0 with
+ * len != 0: it failed and no message could be allocated. Otherwise a malloc'd
+ * encoded reply, which the caller frees; a REPLY_ERROR is raised. */
+HOST_IMPORT(host_redis_prop_call) PtrLen host_redis_prop_call(uint32_t id, uint32_t ptr,
+                                                              uint32_t len);
 
 /* WASM exports */
 int32_t init(void);
