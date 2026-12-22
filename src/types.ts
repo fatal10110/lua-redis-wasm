@@ -360,7 +360,9 @@ export type EngineLimits = {
 /**
  * Named Redis/Valkey compatibility profile. Selects which of the Lua behaviors
  * that differ across versions (see {@link CompatOverrides}) are emulated.
- * Aliases collapse to identical behavior (redis-7.0 == redis-7.2; redis-7.4 == redis-8.0).
+ * Aliases collapse to identical behavior (redis-7.4 == redis-8.0). redis-7.0
+ * differs from redis-7.2 only in {@link CompatOverrides.numberArgFormat}; redis-7.2
+ * is 7.2.5+ (for 7.2.0-7.2.4, override that key with `"shortest-no-int"`).
  * valkey-9.0 differs from valkey-8.0 only in how it reads a `#!lua` shebang line.
  * Use {@link CompatOverrides} to tweak a single flag.
  * The profile also selects the version's `redis.log` error wording, which has
@@ -374,6 +376,19 @@ export type CompatProfile =
   | "redis-8.0"
   | "valkey-8.0"
   | "valkey-9.0";
+
+/**
+ * How `redis.call` / `redis.pcall` turn a Lua number argument into the bytes the
+ * host gets:
+ *
+ * - `"%.17g"`: C's `%.17g`, as Redis 6.2 and 7.0 (`0.1` -> `0.10000000000000001`,
+ *   `2^62` -> `4.6116860184273879e+18`);
+ * - `"shortest-no-int"`: the shortest form that reads back as the same number,
+ *   as Redis 7.2.0-7.2.4 (`0.1` -> `0.1`, `1e15` -> `1e+15`);
+ * - `"shortest"`: the same, but integral values up to 2^62 in magnitude are plain
+ *   integers, as Redis 7.2.5+ and Valkey (`1e15` -> `1000000000000000`).
+ */
+export type NumberArgFormat = "%.17g" | "shortest-no-int" | "shortest";
 
 /**
  * Fine-grained overrides for the compatibility profile, merged over the
@@ -410,6 +425,13 @@ export type CompatOverrides = {
    * 6.2. Redis 7.0+ / Valkey. Default: true.
    */
   shebang?: boolean;
+  /**
+   * Format of number arguments to `redis.call` / `redis.pcall`, see
+   * {@link NumberArgFormat}. An unknown value makes `load()` throw a
+   * `RangeError`. Default: `"%.17g"` with the `redis-6.2` and `redis-7.0`
+   * profiles, `"shortest"` otherwise.
+   */
+  numberArgFormat?: NumberArgFormat;
 };
 
 /**

@@ -24,6 +24,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its arguments. An error is raised like one of `redis.log`. See
   [docs/host-interface.md](docs/host-interface.md#host-functions-on-the-redis-table).
 - The `RedisPropHandler` and `RedisPropArg` types.
+- **`compat.numberArgFormat`** (#103) selects how `redis.call` and `redis.pcall`
+  format number arguments: `"%.17g"` (Redis 6.2 and 7.0), `"shortest-no-int"`
+  (Redis 7.2.0–7.2.4: `1e15` is sent as `1e+15`) or `"shortest"` (Redis 7.2.5+ and
+  Valkey). It comes with the `NumberArgFormat` type and the WASM compat flags
+  `0x200` and `0x400`, which an older custom `.wasm` ignores. See
+  [docs/compat.md](docs/compat.md#number-arguments).
 - **WASM ABI version 6**: the `host_redis_prop_call` import and the host function
   type in the `redisProps` blob. A custom `.wasm` built from an older ABI works as
   before without a `{ call }` member; with one, creating the engine throws `Failed
@@ -32,6 +38,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Number arguments with the `redis-6.2` and `redis-7.0` profiles** (#103) are
+  formatted with `%.17g`, as those versions do: `redis.call('SET', 'k', 0.1)`
+  sends `0.10000000000000001`. Before, every profile used the Redis 7.2.5+ format
+  (`0.1`). Set `compat: { numberArgFormat: "shortest" }` to keep it. The other
+  profiles and the default do not change.
 - **An error inside an array or map reply of `redis.pcall`** (#104) is an error
   table in the script, as with `redis-6.2`. Before, with every other profile, the
   script failed with `Attempt to modify a readonly table`.

@@ -694,6 +694,10 @@ static void remove_package_entry(lua_State *L, const char *name) {
 // Valkey 9.0's shebang rules and wording (see shebang.c), set from the profile
 // like the wording bits; no effect without COMPAT_SHEBANG.
 #define COMPAT_VALKEY9_SHEBANG 0x100u
+// Format of redis.call / redis.pcall number arguments. Neither bit: integral
+// values as integers, the rest in the shortest form (Redis 7.2.5+, Valkey).
+#define COMPAT_NUMBER_ARG_17G 0x200u    // "%.17g" (Redis 6.2, 7.0); wins over NO_INT
+#define COMPAT_NUMBER_ARG_NO_INT 0x400u // shortest form for every value (Redis 7.2.0-7.2.4)
 static uint32_t g_compat_flags =
     COMPAT_OS | COMPAT_SERVER_ALIAS | COMPAT_TABLE_ERRORS | COMPAT_SHEBANG;
 
@@ -704,6 +708,10 @@ int compat_table_errors(void) { return (g_compat_flags & COMPAT_TABLE_ERRORS) !=
 int compat_log_debug_level(void) { return (g_compat_flags & COMPAT_LOG_DEBUG_LEVEL) != 0; }
 
 int compat_valkey_wording(void) { return (g_compat_flags & COMPAT_VALKEY_WORDING) != 0; }
+
+int compat_number_arg_17g(void) { return (g_compat_flags & COMPAT_NUMBER_ARG_17G) != 0; }
+
+int compat_number_arg_no_int(void) { return (g_compat_flags & COMPAT_NUMBER_ARG_NO_INT) != 0; }
 
 // Mirror Redis's allow/deny arrays (src/script_lua.c) rather than a hand-rolled
 // deny set. Redis exposes loadstring/load/collectgarbage/gcinfo (lua_builtins_

@@ -299,7 +299,9 @@ A function (kind 1) with vtype 0 to 3 ignores its arguments and returns the valu
 ## Versioning
 - ABI version: 6
   - 6: the `host_redis_prop_call` import, and vtype 4 (host function) in the
-    `host_redis_props` blob.
+    `host_redis_props` blob. The compat flags `0x200` and `0x400` select the
+    format of number arguments (see [compat.md](compat.md#number-arguments)); a
+    module that does not know them ignores them.
   - 5: the `script_flags` export. With compat flag `0x80`, `eval`,
     `eval_with_args` and `compile` skip a `#!lua` shebang line, and reply with a
     plain error (0x05) when it is bad.
