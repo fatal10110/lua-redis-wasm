@@ -83,6 +83,7 @@ import {
   REPLY_SCRIPT_ERROR,
   SCRIPT_ERROR_COMPILE,
   SCRIPT_ERROR_ENGINE,
+  SCRIPT_ERROR_HANDLER,
 } from "./codec.js";
 import {
   loadModule,
@@ -673,6 +674,9 @@ export class LuaEngine {
  *   `{ kind, name }` in `meta` and the host chooses the wording. `err` carries
  *   the bare `kind` as a machine-readable default. The message text alone never
  *   makes an engine error (#59), and the kind is never read from it (#87).
+ * - An error value that Redis 6.2's error handler fails on is flagged by the
+ *   WASM runtime (`SCRIPT_ERROR_HANDLER`): `err` and `line` are the handler's
+ *   own, and `meta.source` names its chunk (#102).
  * - Lua runtime / redis.call errors already carry their own message (and code);
  *   they pass through untouched, with only `line`/`sha` attached for the host to
  *   decorate. A table error's `err` (`SCRIPT_ERROR_FROM_TABLE`, Redis 7 error
@@ -724,8 +728,12 @@ function buildScriptError(
   // The codec already applied the code rule (a table error keeps a propagated
   // code such as WRONGTYPE, or none; any other error, a compile error
   // included, has ERR).
-  const meta: ReplyErrorMeta =
-    flags & SCRIPT_ERROR_COMPILE ? { kind: "compile", line, sha } : { line, sha };
+  let meta: ReplyErrorMeta = { line, sha };
+  if (flags & SCRIPT_ERROR_COMPILE) {
+    meta = { kind: "compile", line, sha };
+  } else if (flags & SCRIPT_ERROR_HANDLER) {
+    meta = { source: "@err_handler_def", line, sha };
+  }
   return value.code === undefined
     ? { err: value.err, meta }
     : { err: value.err, code: value.code, meta };

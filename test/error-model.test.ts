@@ -69,6 +69,9 @@ function assertUsable(engine: LuaEngine): void {
   assert.deepEqual(engine.eval("return {pcall(function(a) return a * 2 end, 21)}"), [1, 42]);
 }
 
+/** What the Redis 6.2 model reports for error(<table>) (#102). */
+const HANDLER_FAILED_ON_TABLE = "err_handler_def:9: attempt to concatenate local 'err' (a table value)";
+
 const TABLE_PROFILES: Array<CompatProfile | undefined> = [undefined, "redis-7.0", "redis-8.0", "valkey-8.0"];
 const ALL_PROFILES: Array<CompatProfile | undefined> = [...TABLE_PROFILES, "redis-6.2"];
 
@@ -76,42 +79,57 @@ const ALL_PROFILES: Array<CompatProfile | undefined> = [...TABLE_PROFILES, "redi
 // Table error objects (#37)
 // =============================================================================
 
-for (const profile of ALL_PROFILES) {
+// Redis 6.2's error handler fails on these values: see redis62-errors.test.ts.
+for (const profile of TABLE_PROFILES) {
   const name = profile ?? "default";
-
-  // Redis 7 sends a table error's err as-is, so its code is its first word, if
-  // any (#76); Redis 6.2 replies "-ERR ..." for every script error (#83).
-  const v62 = profile === "redis-6.2";
-  const bare = v62 ? "ERR" : undefined;
-  const coded = (code: string, message: string): [string, string] =>
-    v62 ? ["ERR", `${code} ${message}`] : [code, message];
 
   test(`error model (${name}): error() with a table reports its err field`, async () => {
     const engine = await engineFor(profile);
-    assertErr(engine.eval("error({err='MY custom'})"), ...coded("MY", "custom"), 1);
+    assertErr(engine.eval("error({err='MY custom'})"), "MY", "custom", 1);
     assertErr(engine.eval("local x = 1\nerror(redis.error_reply('boom'))"), "ERR", "boom", 2);
-    assertErr(engine.eval("error({err='WRONGTYPE bad\\r\\nvalue'})"), ...coded("WRONGTYPE", "bad  value"));
+    assertErr(engine.eval("error({err='WRONGTYPE bad\\r\\nvalue'})"), "WRONGTYPE", "bad  value");
     // Like luaExtractErrorInformation: no string `err` field -> "ERR unknown error".
     assertErr(engine.eval("error({})"), "ERR", "unknown error");
     assertErr(engine.eval("error({err=true})"), "ERR", "unknown error");
     // Redis 7 sends a table's err as-is ("-7"): no code is invented (#76).
-    assertErr(engine.eval("error({err=7})"), bare, "7");
+    assertErr(engine.eval("error({err=7})"), undefined, "7");
     assertUsable(engine);
   });
 
   test(`error model (${name}): a table error without a code is code-less in the Redis 7 model (#76)`, async () => {
     const engine = await engineFor(profile);
-    // Redis 7: `-boom script: <sha>, on @user_script:1.`, not `-ERR boom ...`;
-    // Redis 6.2: `-ERR Error running script ...`.
-    assertErr(engine.eval("error({err='boom'})"), bare, "boom", 1);
-    assertErr(engine.eval("\nerror({err='oops something'})"), bare, "oops something", 2);
-    assertErr(engine.eval("error({err='My Error x'})"), bare, "My Error x");
-    assertErr(engine.eval("error({err='boom\\r\\n'})"), bare, "boom");
-    assertErr(engine.eval("error({err='MY boom'})"), ...coded("MY", "boom"), 1);
-    // A code-less host error reply, raised by redis.call or rethrown from
-    // redis.pcall, gets the same code either way.
-    assertErr(engine.eval("return redis.call('oops')"), bare, "oops something", 1);
-    assertErr(engine.eval("local e = redis.pcall('oops')\nerror(e)"), bare, "oops something", 2);
+    // `-boom script: <sha>, on @user_script:1.`, not `-ERR boom ...`.
+    assertErr(engine.eval("error({err='boom'})"), undefined, "boom", 1);
+    assertErr(engine.eval("\nerror({err='oops something'})"), undefined, "oops something", 2);
+    assertErr(engine.eval("error({err='My Error x'})"), undefined, "My Error x");
+    assertErr(engine.eval("error({err='boom\\r\\n'})"), undefined, "boom");
+    assertErr(engine.eval("error({err='MY boom'})"), "MY", "boom", 1);
+    // A code-less host error reply rethrown from redis.pcall, as when
+    // redis.call raises it.
+    assertErr(engine.eval("local e = redis.pcall('oops')\nerror(e)"), undefined, "oops something", 2);
+    assertUsable(engine);
+  });
+
+  test(`error model (${name}): non-string error values are reported like tostring`, async () => {
+    const engine = await engineFor(profile);
+    assertErr(engine.eval("error(nil)"), "ERR", "nil", 1);
+    assertErr(engine.eval("error(false)"), "ERR", "false");
+    assertErr(engine.eval("error(true, 0)"), "ERR", "true");
+    const fn = engine.eval("error(function() end)") as ErrReply;
+    assert.equal(fn.code?.toString("utf8"), "ERR");
+    assert.match(fn.err.toString("utf8"), /^function: /);
+    assertUsable(engine);
+  });
+}
+
+for (const profile of ALL_PROFILES) {
+  const name = profile ?? "default";
+  const v62 = profile === "redis-6.2";
+
+  test(`error model (${name}): an uncaught host error (#76, #83)`, async () => {
+    const engine = await engineFor(profile);
+    // Redis 6.2 replies "-ERR ..." for every script error.
+    assertErr(engine.eval("return redis.call('oops')"), v62 ? "ERR" : undefined, "oops something", 1);
     // A thrown host exception is a host failure, not a Redis reply: always ERR.
     // Redis 6.2's redis.call raises a command error reply's text as it is
     // ("ERR oops thrown"), which its script error keeps whole (#93).
@@ -139,17 +157,6 @@ for (const profile of ALL_PROFILES) {
     // Compile errors have the same code and message (flagged meta.kind
     // "compile", see compile.test.ts).
     assertErr(engine.eval("return +"), "ERR", "user_script:1: unexpected symbol near '+'", 1);
-    assertUsable(engine);
-  });
-
-  test(`error model (${name}): non-string error values are reported like tostring`, async () => {
-    const engine = await engineFor(profile);
-    assertErr(engine.eval("error(nil)"), "ERR", "nil", 1);
-    assertErr(engine.eval("error(false)"), "ERR", "false");
-    assertErr(engine.eval("error(true, 0)"), "ERR", "true");
-    const fn = engine.eval("error(function() end)") as ErrReply;
-    assert.equal(fn.code?.toString("utf8"), "ERR");
-    assert.match(fn.err.toString("utf8"), /^function: /);
     assertUsable(engine);
   });
 }
@@ -246,7 +253,7 @@ test("error model (redis-6.2): redis.call raises a string, pcall is the stock on
 
 test("error model: code-less table errors follow the tableErrors override (#76)", async () => {
   const off = await engineFor(undefined, undefined, { tableErrors: false });
-  assertErr(off.eval("error({err='boom'})"), "ERR", "boom", 1);
+  assertErr(off.eval("error({err='boom'})"), "ERR", HANDLER_FAILED_ON_TABLE, 9);
   assertErr(off.eval("return redis.call('oops')"), "ERR", "oops something", 1);
   const on = await engineFor("redis-6.2", undefined, { tableErrors: true });
   assertErr(on.eval("error({err='boom'})"), undefined, "boom", 1);
@@ -288,7 +295,9 @@ for (const profile of ALL_PROFILES) {
     assertNoCrLf(assertErr(engine.eval("error('__RLUA_E__:x\\r\\n+OK', 0)"), "ERR", "__RLUA_E__:x  +OK"));
     // A spoofed globals-protection error is reported as what it is.
     assertNoCrLf(assertErr(engine.eval("error('__RLUA_E__:global-read:foo', 0)"), "ERR", "__RLUA_E__:global-read:foo"));
-    assertNoCrLf(assertErr(engine.eval("error({err='__RLUA_E__:global-read:foo'})"), profile === "redis-6.2" ? "ERR" : undefined, "__RLUA_E__:global-read:foo"));
+    if (profile !== "redis-6.2") {
+      assertNoCrLf(assertErr(engine.eval("error({err='__RLUA_E__:global-read:foo'})"), undefined, "__RLUA_E__:global-read:foo"));
+    }
     // A real engine error earlier in the script does not vouch for a later one.
     assertNoCrLf(
       assertErr(
@@ -751,8 +760,13 @@ for (const profile of WORDING_PROFILES) {
     assertErr(engine.eval("return redis.call('deep')"), "ERR", "reached lua stack limit", 1);
     assertErr(engine.eval("\nreturn redis.pcall('deep')"), "ERR", "reached lua stack limit", 2);
     assert.deepEqual(engine.eval("return select(2, pcall(redis.call, 'deep'))"), caught("reached lua stack limit"));
-    // An error table with no string err (luaExtractErrorInformation's fallback).
-    assertErr(engine.eval("error({})"), "ERR", "unknown error", 1);
+    // An error table with no string err (luaExtractErrorInformation's fallback;
+    // Redis 6.2's handler fails on any table).
+    if (profile === "redis-6.2") {
+      assertErr(engine.eval("error({})"), "ERR", HANDLER_FAILED_ON_TABLE, 9);
+    } else {
+      assertErr(engine.eval("error({})"), "ERR", "unknown error", 1);
+    }
     // The fuel kill.
     assertErr(engine.eval("while true do end"), "ERR", "Script killed by fuel limit", 1);
     // The redis.* argument errors.

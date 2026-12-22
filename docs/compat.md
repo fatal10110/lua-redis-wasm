@@ -221,9 +221,12 @@ an integer, so a non-integer numeric prop reads back truncated.
     redis() ...`) follows `compat.tableErrors` instead, like the other 6.2
     forms above: `redis-8.0` or `valkey-8.0` with `tableErrors: false` gets it,
     and `redis-6.2` with `tableErrors: true` gets `ERR Lua redis lib ...`.
-- An uncaught table error is reported by its `err` field, like Redis 7.0+'s
-  `luaExtractErrorInformation`. This applies to every profile; Redis 6.2 itself
-  fails on a table error.
+- An uncaught error table is reported by its `err` field, like Redis 7.0+'s
+  `luaExtractErrorInformation`, and `nil` or a boolean as `tostring` gives it.
+  Redis 6.2's error handler fails on all of these, and `redis-6.2` reports that
+  failure, as Redis 6.2.7+ does; see
+  [errors.md](errors.md#error-values-redis-62-cannot-report). This follows
+  `compat.tableErrors`.
 - Script timeouts are an instruction budget (`maxFuel`), not a wall-clock
   `lua-time-limit`; see [limits](limits.md).
 - What the host receives for each error, and the `meta` it carries, is in

@@ -31,8 +31,8 @@
  *   Redis 7 error model (`compat.tableErrors`) a table error's `err` is split
  *   like an error reply, with no `code` when it has none
  *   (`error({err='boom'})`, which Redis 7 sends as `-boom`); in the Redis 6.2
- *   model it takes the string rule, as Redis 6.2 sends `-ERR ...` for every
- *   script error.
+ *   model every script error has `code` `ERR`, and one for a table is Redis
+ *   6.2's error handler failing on it (see `ReplyErrorMeta.source`).
  * - `{ double: number }` - RESP3 double reply
  * - `{ big_number: Buffer }` - RESP3 big number reply
  * - `{ verbatim_string: { format: Buffer; string: Buffer } }` - RESP3 verbatim string
@@ -65,6 +65,13 @@
  *
  * - `line` (1-based script line) and `sha` (the script's SHA1, already computed
  *   by the engine) are always present.
+ * - `source` is the Lua chunk `line` is in, present only when that is not the
+ *   script (`@user_script`). The one value is `@err_handler_def`, in the Redis
+ *   6.2 error model (`redis-6.2`, or `compat.tableErrors: false`): Redis 6.2's
+ *   error handler fails on an error value that is not a string or number
+ *   (`error()`, `error({err='x'})`), and `err` and `line` are that failure's.
+ *   Redis 6.2 sends every script error as `-ERR Error running script (call to
+ *   f_<sha>): <source>:<line>: <err>`.
  * - `kind: "compile"` marks a script that failed to compile (a syntax error, or
  *   running out of memory while loading it), so none of it ran; `compile()`
  *   returns the same reply. Unlike the engine kinds below, `err` keeps Lua's
@@ -101,6 +108,7 @@
 export type ReplyErrorMeta = {
   kind?: string;
   name?: string;
+  source?: string;
   line: number;
   sha: string;
 };

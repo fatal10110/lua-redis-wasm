@@ -30,6 +30,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Valkey). It comes with the `NumberArgFormat` type and the WASM compat flags
   `0x200` and `0x400`, which an older custom `.wasm` ignores. See
   [docs/compat.md](docs/compat.md#number-arguments).
+- **`meta.source`** (#102): the Lua chunk `meta.line` is in, set only when it is
+  not the script. Its one value is `@err_handler_def`, with the `redis-6.2`
+  profile. It comes with the script error flag `SCRIPT_ERROR_HANDLER` (`0x08`),
+  which an older custom `.wasm` never sets.
 - **WASM ABI version 6**: the `host_redis_prop_call` import and the host function
   type in the `redisProps` blob. A custom `.wasm` built from an older ABI works as
   before without a `{ call }` member; with one, creating the engine throws `Failed
@@ -43,6 +47,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   sends `0.10000000000000001`. Before, every profile used the Redis 7.2.5+ format
   (`0.1`). Set `compat: { numberArgFormat: "shortest" }` to keep it. The other
   profiles and the default do not change.
+- **`error()` with `nil`, a boolean, a table or another value that is not a
+  string or number, with the `redis-6.2` profile** (#102) reports what Redis 6.2
+  does: its error handler fails on the value, so `err` is `err_handler_def:9:
+  attempt to concatenate local 'err' (a nil value)`, with code `ERR`, `meta.line`
+  9 and `meta.source` `@err_handler_def`. Before, `err` was the value (`nil`) or
+  the table's `err` field. `compat: { tableErrors: false }` on another profile
+  does the same; the other profiles and the default do not change. See
+  [docs/errors.md](docs/errors.md#error-values-redis-62-cannot-report).
 - **An error inside an array or map reply of `redis.pcall`** (#104) is an error
   table in the script, as with `redis-6.2`. Before, with every other profile, the
   script failed with `Attempt to modify a readonly table`.

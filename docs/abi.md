@@ -111,6 +111,12 @@ struct ScriptErrorPayload {
     fails, by `eval`, `eval_with_args` and `compile`, never with the other
     flags, and never for a runtime error, whatever its text (a `loadstring`
     failure inside the script is the script's runtime error).
+  - `0x08` `SCRIPT_ERROR_HANDLER`: Redis 6.2's error handler failed on the error
+    value, one it cannot concatenate (`nil`, a boolean, a table, ...). `line` (9)
+    and `message` (`err_handler_def:9: attempt to concatenate local 'err' (a nil
+    value)`) are the handler's own, in the chunk `@err_handler_def`. Set only in
+    the Redis 6.2 error model (no compat flag `0x10`), never with the other
+    flags. A string error (code `ERR`, as below).
   - none of these: a string (or other value) error, or any error in the Redis 6.2
     error model. Redis sends it as `-ERR <message>` (Redis 7's error handler
     wraps it as `{err='ERR ' .. tostring(err)}`; Redis 6.2 replies
@@ -301,7 +307,9 @@ A function (kind 1) with vtype 0 to 3 ignores its arguments and returns the valu
   - 6: the `host_redis_prop_call` import, and vtype 4 (host function) in the
     `host_redis_props` blob. The compat flags `0x200` and `0x400` select the
     format of number arguments (see [compat.md](compat.md#number-arguments)); a
-    module that does not know them ignores them.
+    module that does not know them ignores them. The script error flag
+    `SCRIPT_ERROR_HANDLER` (`0x08`); a module that does not know it never sets
+    it.
   - 5: the `script_flags` export. With compat flag `0x80`, `eval`,
     `eval_with_args` and `compile` skip a `#!lua` shebang line, and reply with a
     plain error (0x05) when it is bad.

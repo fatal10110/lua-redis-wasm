@@ -221,7 +221,12 @@ function assertPcallArgType(engine: LuaEngine, w: Wording): void {
   const rethrown = engine.eval("local e = redis.pcall('set', 'k', {})\nerror(e)") as ErrReply & {
     meta?: { kind?: string };
   };
-  assertErr(rethrown, w.table ? msg : at("@user_script: 1"), "ERR", 2);
+  if (w.table) {
+    assertErr(rethrown, msg, "ERR", 2);
+  } else {
+    // Redis 6.2's error handler fails on any table (#102).
+    assertErr(rethrown, "err_handler_def:9: attempt to concatenate local 'err' (a table value)", "ERR", 9);
+  }
   assert.equal(rethrown.meta?.kind, undefined);
   // redis.call keeps raising the engine error.
   const raised = engine.eval("\nredis.call('set', 'k', {})") as ErrReply & { meta?: { kind?: string } };

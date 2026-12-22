@@ -180,6 +180,9 @@ engine.eval("return redis.call('NOPE')");
 - `meta` tells you where the script failed: `line` and the script's `sha`.
   Redis adds them to the message as
   `<message> script: <sha>, on @user_script:<line>.`
+- `meta.source` is set only with the `redis-6.2` profile, for an error value
+  Redis 6.2 cannot report, such as `error()` or `error({err='x'})`; see
+  [docs/errors.md](docs/errors.md#error-values-redis-62-cannot-report).
 - `meta.kind` is `compile` when the script is not valid Lua, so none of it ran.
   `err` is Lua's message (`user_script:1: unexpected symbol near '+'`); Redis
   sends `-ERR Error compiling script (new function): <err>`, without the line
