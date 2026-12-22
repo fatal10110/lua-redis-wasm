@@ -7,6 +7,7 @@
 #include "../include/abi.h"
 #include "redis_api.h"
 #include "redis_math.h"
+#include "shebang.h"
 #include <lauxlib.h>
 #include <lstate.h> /* lua_State internals: errfunc, see fuel_hook */
 #include <lua.h>
@@ -689,7 +690,12 @@ static void remove_package_entry(lua_State *L, const char *name) {
 // errors, the redis.call / redis.pcall "Command arguments must be strings or
 // integers".
 #define COMPAT_VALKEY_WORDING 0x40u
-static uint32_t g_compat_flags = COMPAT_OS | COMPAT_SERVER_ALIAS | COMPAT_TABLE_ERRORS;
+#define COMPAT_SHEBANG 0x80u // `#!lua flags=...` first line (Redis 7.0+)
+// Valkey 9.0's shebang rules and wording (see shebang.c), set from the profile
+// like the wording bits; no effect without COMPAT_SHEBANG.
+#define COMPAT_VALKEY9_SHEBANG 0x100u
+static uint32_t g_compat_flags =
+    COMPAT_OS | COMPAT_SERVER_ALIAS | COMPAT_TABLE_ERRORS | COMPAT_SHEBANG;
 
 void set_compat(uint32_t flags) { g_compat_flags = flags; }
 
@@ -1356,17 +1362,8 @@ static int collect_if_heap_high(void) {
   return status;
 }
 
-/* Loads the script as the chunk "@user_script", like Redis (luaCreateFunction
- * in Valkey 8.0's src/eval.c, same in Redis 7.2.4; Redis 6.2 loads the body
- * wrapped in a function, under the same chunk name), pushing the compiled
- * function or, on failure (non-zero), the error message. Runs no script code,
- * so neither the fuel hook nor the error handler runs. */
-static int load_script(lua_State *L, const char *script, size_t script_len) {
-  return luaL_loadbuffer(L, script, script_len, "@user_script");
-}
-
-/* The script error reply for a script load_script rejected, its message on top
- * of L. Every load failure is a compile error (SCRIPT_ERROR_COMPILE), running
+/* The script error reply for a script luaL_loadbuffer rejected, its message on
+ * top of L. Every such failure is a compile error (SCRIPT_ERROR_COMPILE), running
  * out of memory while loading (LUA_ERRMEM, "not enough memory") included:
  * Redis replies "Error compiling script (new function): <message>" for any
  * non-zero luaL_loadbuffer status (luaCreateFunction in Valkey 8.0's
@@ -1376,6 +1373,63 @@ static int load_script(lua_State *L, const char *script, size_t script_len) {
 static PtrLen reply_compile_error(lua_State *L) {
   const char *err = lua_tostring(L, -1);
   return reply_script_error(err ? err : "script load failed", 0, SCRIPT_ERROR_COMPILE, NULL);
+}
+
+/* The error reply for a bad shebang line: a plain "-ERR <message>", as Redis
+ * sends it, since the script never got as far as compiling. Redis sends the
+ * message raw; it is sanitized here like every other error, because an escape in
+ * the line can put a CR/LF into it. */
+static PtrLen reply_shebang_error(const Shebang *shebang) {
+  static const char code[] = "ERR ";
+  size_t text_len = strlen(shebang->error);
+  size_t end_len = strlen(shebang->error_end);
+  size_t len = sizeof(code) - 1 + text_len + shebang->detail_len + end_len;
+  ReplyBuffer rb;
+  rb_init(&rb);
+  if (rb_write_header(&rb, REPLY_ERROR, (uint32_t)len) != 0 ||
+      rb_append(&rb, code, sizeof(code) - 1) != 0 ||
+      rb_append(&rb, shebang->error, text_len) != 0 ||
+      rb_append_single_line(&rb, shebang->detail, shebang->detail_len) != 0 ||
+      rb_append(&rb, shebang->error_end, end_len) != 0) {
+    free(rb.data);
+    return (PtrLen){0, 0};
+  }
+  return rb_finalize(&rb);
+}
+
+static ShebangStatus parse_shebang(const char *script, size_t script_len, Shebang *shebang) {
+  if (!(g_compat_flags & COMPAT_SHEBANG)) {
+    memset(shebang, 0, sizeof(*shebang));
+    return SHEBANG_NONE;
+  }
+  return shebang_parse(script, script_len, (g_compat_flags & COMPAT_VALKEY9_SHEBANG) != 0,
+                       shebang);
+}
+
+/* Loads the script as the chunk "@user_script", like Redis (luaCreateFunction
+ * in Valkey 8.0's src/eval.c, same in Redis 7.2.4; Redis 6.2 loads the body
+ * wrapped in a function, under the same chunk name), without its shebang line.
+ * Pushes the compiled function and returns 0, or returns non-zero with the
+ * error reply in `error` (the Lua stack may then hold a message). Runs no script
+ * code, so neither the fuel hook nor the error handler runs. */
+static int load_script(lua_State *L, const char *script, size_t script_len, PtrLen *error) {
+  Shebang shebang;
+  ShebangStatus status = parse_shebang(script, script_len, &shebang);
+  if (status == SHEBANG_BAD) {
+    *error = reply_shebang_error(&shebang);
+  } else if (status == SHEBANG_NO_MEM) {
+    *error = REPLY_ERROR_LIT("ERR not enough memory");
+  }
+  /* Before Lua runs: an error out of luaL_loadbuffer would leak it. */
+  shebang_free(&shebang);
+  if (status == SHEBANG_BAD || status == SHEBANG_NO_MEM) {
+    return -1;
+  }
+  if (luaL_loadbuffer(L, script + shebang.len, script_len - shebang.len, "@user_script") != 0) {
+    *error = reply_compile_error(L);
+    return -1;
+  }
+  return 0;
 }
 
 // Shared body of eval() and eval_with_args(). With has_args set, KEYS/ARGV are
@@ -1402,10 +1456,10 @@ static PtrLen run_script(const char *script, size_t script_len, int has_args,
   clear_engine_error(g_state);
   lua_rawgeti(g_state, LUA_REGISTRYINDEX, g_error_handler_ref);
   int errfunc = lua_gettop(g_state);
-  if (load_script(g_state, script, script_len) != 0) {
-    PtrLen out = reply_compile_error(g_state);
+  PtrLen load_error;
+  if (load_script(g_state, script, script_len, &load_error) != 0) {
     lua_settop(g_state, 0);
-    return out;
+    return load_error;
   }
   g_error_line = 0;
   g_error_from_table = 0;
@@ -1567,9 +1621,7 @@ static PtrLen compile_script_guarded(void *arg) {
   }
   int top = lua_gettop(g_state);
   PtrLen out;
-  if (load_script(g_state, run->script, run->script_len) != 0) {
-    out = reply_compile_error(g_state);
-  } else {
+  if (load_script(g_state, run->script, run->script_len, &out) == 0) {
     // Every reply is non-empty (see run_guarded): success is an encoded nil.
     ReplyBuffer rb;
     rb_init(&rb);
@@ -1584,6 +1636,18 @@ static PtrLen compile_script_guarded(void *arg) {
 PtrLen compile(uint32_t ptr, uint32_t len) {
   ScriptRun run = {(const char *)(uintptr_t)ptr, (size_t)len, 0, NULL, 0, 0};
   return run_guarded(compile_script_guarded, &run);
+}
+
+/* The flags of a script's shebang line (see abi.h). Does not touch the VM, so it
+ * works while a script runs and without a VM. */
+int32_t script_flags(uint32_t ptr, uint32_t len) {
+  Shebang shebang;
+  ShebangStatus status = parse_shebang((const char *)(uintptr_t)ptr, (size_t)len, &shebang);
+  shebang_free(&shebang);
+  if (status == SHEBANG_NO_MEM) {
+    return SCRIPT_FLAGS_NO_MEMORY;
+  }
+  return status == SHEBANG_OK ? (int32_t)shebang.flags : SCRIPT_FLAGS_NONE;
 }
 
 #ifdef LUA_REDIS_WASM_TESTING

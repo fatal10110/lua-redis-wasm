@@ -6,6 +6,29 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **`LuaEngine.scriptFlags(script)`** (#98): the flags a script declares in its
+  shebang line (`#!lua flags=no-writes,allow-oom`), or `null` when it has none.
+  The engine enforces no flag; the host does. See
+  [docs/host-interface.md](docs/host-interface.md#script-flags).
+- The `ScriptFlag` type and the `compat.shebang` override.
+- **WASM ABI version 5**: the `script_flags` export and the compat flags `0x80`
+  and `0x100`. A custom `.wasm` built from 2.1.0 (ABI 4) still runs scripts, but
+  rejects shebang lines as before, and `scriptFlags()` throws with it; rebuild it
+  from this release. The bundled files need no action.
+
+### Fixed
+
+- **Scripts that start with a `#!lua` line run** (#98), as in Redis 7.0+ and
+  Valkey. Before, every profile rejected them with `user_script:1: unexpected
+  symbol near '#'`. Line numbers in errors still count the line. A bad line
+  returns the server's message (`ERR Unexpected flag in script shebang: x`),
+  without `meta`, from `eval`, `evalWithArgs` and `compile`; the `valkey-9.0`
+  profile follows Valkey 9.0, which words and checks some of them differently.
+  `redis-6.2` has no shebangs and keeps the syntax error. See
+  [docs/compat.md](docs/compat.md#shebang-lines).
+
 ## [2.1.0] - 2026-09-27
 
 ### Added

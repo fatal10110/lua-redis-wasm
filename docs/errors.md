@@ -16,6 +16,8 @@ reply:
 - A script that **aborts** (an uncaught `error(...)`, a runtime error, a
   `redis.call` error that propagates, the fuel-limit kill) or does not compile
   (see [Compile errors](#compile-errors)) returns an error reply with `meta`.
+- A script with a bad `#!lua` line does not run either, but its error has no
+  `meta` (see [Shebang errors](#shebang-errors)).
 - An error **value** the script returns (`return redis.pcall(...)`,
   `return redis.error_reply('x')`) is passed through untouched, with no `meta`,
   as in Redis.
@@ -135,6 +137,35 @@ engine.eval("local a = 1\nreturn +");
   [abi.md](abi.md)), never from the text: a runtime error with the same text,
   such as `error("user_script:1: unexpected symbol near '+'", 0)` or the error
   of a `loadstring` inside the script, has no `kind`.
+
+### Shebang errors
+
+A script whose [`#!lua` line](compat.md#shebang-lines) is bad is rejected before
+it is compiled. `eval`, `evalWithArgs` and `compile` return the same reply:
+
+```ts
+engine.eval("#!lua flags=no-write\nreturn 1");
+// {
+//   err: Buffer.from("Unexpected flag in script shebang: no-write"),
+//   code: Buffer.from("ERR"),
+// }
+```
+
+`err` is the server's complete message, so the host sends `-<code> <err>` and
+adds nothing. There is no `meta`: Redis words this neither as a compile error nor
+with a `script: <sha>, ...` suffix.
+
+| `err` | When |
+|---|---|
+| `Invalid script shebang` | `#!` with no newline after it |
+| `Invalid engine in script shebang` | unbalanced quotes in the line |
+| `Unexpected engine in script shebang: #!<name>` | the engine is not `lua` |
+| `Could not find scripting engine '<name>'` | the same, with `valkey-9.0` |
+| `Unexpected flag in script shebang: <flag>` | an unknown flag in `flags=` |
+| `Unknown lua shebang option: <option>` | anything but `flags=` |
+
+Escapes in the line can put a CR or LF into the message. Redis sends them raw;
+here they become spaces, as in every other error.
 
 ## Errors inside the script
 

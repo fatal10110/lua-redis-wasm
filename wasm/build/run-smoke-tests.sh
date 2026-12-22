@@ -30,7 +30,7 @@ for file in $LUA_MODULES; do
 done
 MODULE_FILES="$MODULE_FILES $ROOT_DIR/vendor/valkey/deps/fpconv/fpconv_dtoa.c" # redis.call number args
 
-COMMON_SRC="$ROOT_DIR/wasm/src/runtime.c $ROOT_DIR/wasm/src/redis_api.c $ROOT_DIR/wasm/src/redis_math.c $ROOT_DIR/wasm/src/lua_cmsgpack_checked.c $ROOT_DIR/wasm/src/lua_cjson_checked.c $ROOT_DIR/wasm/src/tests/test_host_stubs.c $VALKEY_SRC/rand.c $CORE_FILES $LIB_FILES $MODULE_FILES"
+COMMON_SRC="$ROOT_DIR/wasm/src/runtime.c $ROOT_DIR/wasm/src/redis_api.c $ROOT_DIR/wasm/src/redis_math.c $ROOT_DIR/wasm/src/shebang.c $ROOT_DIR/wasm/src/lua_cmsgpack_checked.c $ROOT_DIR/wasm/src/lua_cjson_checked.c $ROOT_DIR/wasm/src/tests/test_host_stubs.c $VALKEY_SRC/rand.c $CORE_FILES $LIB_FILES $MODULE_FILES"
 
 mkdir -p "$OUT_DIR"
 

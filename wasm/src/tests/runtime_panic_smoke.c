@@ -41,7 +41,7 @@ static void expect_int(const char *script, int64_t expected) {
   free_mem(reply.ptr);
 }
 
-_Static_assert(REDIS_LUA_WASM_ABI_VERSION == 4, "script error payload layout below is ABI 4");
+_Static_assert(REDIS_LUA_WASM_ABI_VERSION == 5, "script error payload layout below is ABI 5");
 
 static PtrLen compile_str(const char *script) {
   uint32_t len = (uint32_t)strlen(script);
@@ -62,6 +62,14 @@ static void expect_compiles(const char *script) {
   assert(buf[0] == REPLY_NULL);
   assert(read_u32_le(buf + 1) == 0);
   free_mem(reply.ptr);
+}
+
+static void expect_script_flags(const char *script, int32_t expected) {
+  uint32_t len = (uint32_t)strlen(script);
+  uint32_t ptr = alloc(len);
+  memcpy((void *)(uintptr_t)ptr, script, len);
+  assert(script_flags(ptr, len) == expected);
+  free_mem(ptr);
 }
 
 /* Checks an error reply: its type, a script error's flags and, for an engine
@@ -166,6 +174,17 @@ int main(void) {
   expect_compiles("x = 1 error('boom')");
   expect_compiles("while true do end");
   expect_int("return 4", 4);
+  /* A bad shebang line is a plain error, not a compile error (#98). */
+  expect_int("#!lua flags=no-writes\nreturn 5", 5);
+  expect_error_reply(eval_str("#!python\nreturn 1"), REPLY_ERROR,
+                     "ERR Unexpected engine in script shebang: #!python");
+  expect_error_reply(compile_str("#!lua flags=bad\nreturn 1"), REPLY_ERROR,
+                     "ERR Unexpected flag in script shebang: bad");
+  expect_script_flags("return 1", SCRIPT_FLAGS_NONE);
+  expect_script_flags("#!python\nreturn 1", SCRIPT_FLAGS_NONE);
+  expect_script_flags("#!lua\nreturn 1", 0);
+  expect_script_flags("#!lua flags=no-writes,allow-cross-slot-keys\nreturn 1",
+                      SCRIPT_FLAG_NO_WRITES | SCRIPT_FLAG_ALLOW_CROSS_SLOT_KEYS);
 
   /* And the handler still works after a rebuild. */
   expect_error_reply(test_unprotected_error(), REPLY_ERROR, "the Lua VM was reset");

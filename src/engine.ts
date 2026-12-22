@@ -56,6 +56,7 @@ import type {
   LoadOptions,
   ReplyValue,
   ReplyError,
+  ScriptFlag,
   ReplyErrorMeta,
   RedisHost,
   RedisCallHandler,
@@ -407,8 +408,10 @@ export class LuaEngine {
    *
    * Like `eval`, it replies `ERR nested eval is not supported: a script is
    * already running` when called while a script runs (from a host callback),
-   * and `ERR Lua VM not initialized` when there is no VM (see `reset()`);
-   * these errors have no `meta`.
+   * and `ERR Lua VM not initialized` when there is no VM (see `reset()`). A
+   * bad `#!lua` shebang line is an error of its own, with Redis's complete
+   * message (`ERR Unexpected flag in script shebang: x`). These errors have no
+   * `meta`.
    *
    * @param script - Lua source code as string, Buffer, or Uint8Array
    * @returns `null` if the script compiles, else an error reply
@@ -446,6 +449,63 @@ export class LuaEngine {
     } finally {
       this.release(scriptPtr);
     }
+  }
+
+  /**
+   * The flags a script declares in its shebang line
+   * (`#!lua flags=no-writes,allow-oom`), for the host to enforce as Redis does:
+   * the engine runs a script the same way whatever its flags, since only the
+   * host knows which commands write or whether it is a cluster.
+   *
+   * `null` means the script has no shebang, which Redis runs in a backwards
+   * compatible mode that differs from `[]`, a shebang without flags. It is also
+   * `null` when the shebang is bad (`eval` and `compile` return the error) and
+   * when the profile has no shebangs (`redis-6.2`). The rest of the script is
+   * not looked at.
+   *
+   * It does not use the Lua VM, so a host callback may call it.
+   *
+   * @param script - Lua source code as string, Buffer, or Uint8Array
+   * @returns The flags without duplicates, or `null`
+   * @throws RangeError if the WASM heap cannot hold the script or its shebang
+   *   line (the engine stays usable)
+   * @throws Error if the engine is unusable or has been disposed
+   * @throws Error if the loaded WASM binary has no `script_flags` export (a
+   *   custom build older than ABI 5)
+   *
+   * @example
+   * ```typescript
+   * engine.scriptFlags("#!lua flags=no-writes\nreturn 1"); // ["no-writes"]
+   * engine.scriptFlags("#!lua\nreturn 1");                 // []
+   * engine.scriptFlags("return 1");                        // null
+   * ```
+   */
+  scriptFlags(script: Buffer | Uint8Array | string): ScriptFlag[] | null {
+    this.assertUsable();
+    const scriptFlagsExport = this.exports._script_flags;
+    if (!scriptFlagsExport) {
+      throw new Error(
+        "LuaEngine.scriptFlags() is not supported by this WASM binary (built before ABI 5)",
+      );
+    }
+    const scriptBuf = ensureBuffer(script, "script");
+    const scriptPtr = this.write(scriptBuf);
+    let bits: number;
+    try {
+      bits = scriptFlagsExport(scriptPtr, scriptBuf.length);
+    } catch (err) {
+      this.markFaulted(err);
+      throw err;
+    } finally {
+      this.release(scriptPtr);
+    }
+    if (bits === SCRIPT_FLAGS_NO_MEMORY) {
+      throw new RangeError("not enough WASM memory to parse the script's shebang line");
+    }
+    if (bits === SCRIPT_FLAGS_NONE) {
+      return null;
+    }
+    return SCRIPT_FLAGS.filter(([bit]) => bits & bit).map(([, flag]) => flag);
   }
 
   /**
@@ -856,19 +916,21 @@ const COMPAT_RESEED_RANDOM = 0x8;
 const COMPAT_TABLE_ERRORS = 0x10;
 const COMPAT_LOG_DEBUG_LEVEL = 0x20;
 const COMPAT_VALKEY_WORDING = 0x40;
+const COMPAT_SHEBANG = 0x80;
+const COMPAT_VALKEY9_SHEBANG = 0x100;
 
 /**
  * Profile presets -> the Lua behavior flags. Mirrors the
  * Redis/Valkey version matrix (see redis-version-lua-behavior-matrix).
  */
 const COMPAT_PROFILES: Record<CompatProfile, Required<CompatOverrides>> = {
-  "redis-6.2": { print: true, os: false, serverAlias: false, reseedRandom: true, tableErrors: false },
-  "redis-7.0": { print: false, os: false, serverAlias: false, reseedRandom: false, tableErrors: true },
-  "redis-7.2": { print: false, os: false, serverAlias: false, reseedRandom: false, tableErrors: true },
-  "redis-7.4": { print: false, os: true, serverAlias: false, reseedRandom: false, tableErrors: true },
-  "redis-8.0": { print: false, os: true, serverAlias: false, reseedRandom: false, tableErrors: true },
-  "valkey-8.0": { print: false, os: true, serverAlias: true, reseedRandom: false, tableErrors: true },
-  "valkey-9.0": { print: false, os: true, serverAlias: true, reseedRandom: false, tableErrors: true },
+  "redis-6.2": { print: true, os: false, serverAlias: false, reseedRandom: true, tableErrors: false, shebang: false },
+  "redis-7.0": { print: false, os: false, serverAlias: false, reseedRandom: false, tableErrors: true, shebang: true },
+  "redis-7.2": { print: false, os: false, serverAlias: false, reseedRandom: false, tableErrors: true, shebang: true },
+  "redis-7.4": { print: false, os: true, serverAlias: false, reseedRandom: false, tableErrors: true, shebang: true },
+  "redis-8.0": { print: false, os: true, serverAlias: false, reseedRandom: false, tableErrors: true, shebang: true },
+  "valkey-8.0": { print: false, os: true, serverAlias: true, reseedRandom: false, tableErrors: true, shebang: true },
+  "valkey-9.0": { print: false, os: true, serverAlias: true, reseedRandom: false, tableErrors: true, shebang: true },
 };
 
 // Default when no profile is given: preserve the historical behavior (≈ valkey-8.0).
@@ -880,6 +942,7 @@ const COMPAT_DEFAULT: Required<CompatOverrides> = COMPAT_PROFILES["valkey-8.0"];
  * level." up to Redis 7.2, and Valkey names `server.log()` in its arity error
  * and says "Command arguments must be ..." for a bad `redis.call` /
  * `redis.pcall` argument. No profile keeps the historical Redis 7.4+ wording.
+ * Valkey 9.0's reading of a `#!lua` shebang line is profile-only too.
  * Only these bits are profile-only: the Redis 6.2 forms (e.g. the bad-argument
  * "@user_script: <line>: Lua redis() ..." text) follow `compat.tableErrors`,
  * so the override changes them.
@@ -891,10 +954,22 @@ const COMPAT_PROFILE_WORDING: Record<CompatProfile, number> = {
   "redis-7.4": 0,
   "redis-8.0": 0,
   "valkey-8.0": COMPAT_VALKEY_WORDING,
-  "valkey-9.0": COMPAT_VALKEY_WORDING,
+  "valkey-9.0": COMPAT_VALKEY_WORDING | COMPAT_VALKEY9_SHEBANG,
 };
 
-/** Resolve a profile + per-flag overrides to the u8 bitmask the WASM expects. */
+/** Script flags by their bit; must match the SCRIPT_FLAG_* macros in abi.h. */
+const SCRIPT_FLAGS: ReadonlyArray<readonly [number, ScriptFlag]> = [
+  [0x01, "no-writes"],
+  [0x02, "allow-oom"],
+  [0x04, "allow-stale"],
+  [0x08, "no-cluster"],
+  [0x10, "allow-cross-slot-keys"],
+];
+// The other results of script_flags (SCRIPT_FLAGS_* in abi.h).
+const SCRIPT_FLAGS_NONE = -1;
+const SCRIPT_FLAGS_NO_MEMORY = -2;
+
+/** Resolve a profile + per-flag overrides to the bitmask the WASM expects. */
 function resolveCompatFlags(
   profile?: CompatProfile,
   overrides?: CompatOverrides,
@@ -909,6 +984,7 @@ function resolveCompatFlags(
     (merged.serverAlias ? COMPAT_SERVER_ALIAS : 0) |
     (merged.reseedRandom ? COMPAT_RESEED_RANDOM : 0) |
     (merged.tableErrors ? COMPAT_TABLE_ERRORS : 0) |
+    (merged.shebang ? COMPAT_SHEBANG : 0) |
     (profile ? COMPAT_PROFILE_WORDING[profile] : 0)
   );
 }

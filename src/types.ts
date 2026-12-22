@@ -325,8 +325,9 @@ export type EngineLimits = {
 /**
  * Named Redis/Valkey compatibility profile. Selects which of the Lua behaviors
  * that differ across versions (see {@link CompatOverrides}) are emulated.
- * Aliases collapse to identical behavior (redis-7.0 == redis-7.2; redis-7.4 == redis-8.0;
- * valkey-8.0 == valkey-9.0). Use {@link CompatOverrides} to tweak a single flag.
+ * Aliases collapse to identical behavior (redis-7.0 == redis-7.2; redis-7.4 == redis-8.0).
+ * valkey-9.0 differs from valkey-8.0 only in how it reads a `#!lua` shebang line.
+ * Use {@link CompatOverrides} to tweak a single flag.
  * The profile also selects the version's `redis.log` error wording, which has
  * no override.
  */
@@ -368,7 +369,24 @@ export type CompatOverrides = {
    * Redis 6.2. Redis 7.0+ / Valkey. Default: true.
    */
   tableErrors?: boolean;
+  /**
+   * Accept a `#!lua flags=...` shebang line as the first line of a script (see
+   * `LuaEngine.scriptFlags`). Off, such a line is a syntax error, as in Redis
+   * 6.2. Redis 7.0+ / Valkey. Default: true.
+   */
+  shebang?: boolean;
 };
+
+/**
+ * A flag a script declares in its shebang line (`#!lua flags=no-writes`). The
+ * engine reports flags and enforces none, see `LuaEngine.scriptFlags`.
+ */
+export type ScriptFlag =
+  | "no-writes"
+  | "allow-oom"
+  | "allow-stale"
+  | "no-cluster"
+  | "allow-cross-slot-keys";
 
 /**
  * Configuration options for `LuaEngine.create` (an engine with host integration).

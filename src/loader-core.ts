@@ -79,6 +79,16 @@ export type WasmExports = {
   _compile?: (retPtr: number, ptr: number, len: number) => void;
 
   /**
+   * Flags of a script's shebang line (ABI 5): a SCRIPT_FLAG_* bitmask (0 for a
+   * shebang without flags), -1 when the script has no valid shebang line, -2
+   * when the heap has no room to parse it. Does not touch the Lua VM.
+   * Optional: absent from custom binaries built before it existed.
+   * @param ptr - Pointer to script bytes in linear memory
+   * @param len - Script byte length
+   */
+  _script_flags?: (ptr: number, len: number) => number;
+
+  /**
    * Configure runtime limits.
    * @param maxFuel - Instruction budget (0 = keep the current budget,
    *   10,000,000 by default; the fuel limit cannot be disabled)
@@ -93,7 +103,8 @@ export type WasmExports = {
    * `server` alias, 0x8 reseed `math.random` per script (reseedRandom), 0x10
    * Redis 7 error model (tableErrors), 0x20 "Invalid debug level." wording
    * (Redis <= 7.2), 0x40 Valkey wording ("server.log()" arity error,
-   * redis.pcall "Command arguments must be ..."). 0x20/0x40 are
+   * redis.pcall "Command arguments must be ..."), 0x80 `#!lua` shebang line
+   * (shebang), 0x100 Valkey 9.0's shebang rules. 0x20/0x40/0x100 are
    * set by the profile only. Call before _init/_reset.
    */
   _set_compat?: (flags: number) => void;
