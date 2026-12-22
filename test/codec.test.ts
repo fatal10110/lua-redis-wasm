@@ -214,6 +214,15 @@ test("decodeReply: null", () => {
   assert.equal(offset, 5);
 });
 
+test("decodeReply: a script error's 6.2 handler flag (0x08) keeps its line and message", () => {
+  // [0x06][length u32][line u32][flags u8][message]
+  const message = Buffer.from("err_handler_def:9: x\0\xff", "latin1");
+  const buf = Buffer.concat([Buffer.from([0x06, 5 + message.length, 0, 0, 0, 9, 0, 0, 0, 0x08]), message]);
+  const { value, offset } = decodeReply(buf);
+  assert.deepEqual(value, { err: message, code: Buffer.from("ERR"), line: 9, flags: 0x08 });
+  assert.equal(offset, buf.length);
+});
+
 test("decodeReply: positive integer", () => {
   const buf = Buffer.alloc(13);
   buf[0] = 0x01; // REPLY_INT

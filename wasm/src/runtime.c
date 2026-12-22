@@ -50,6 +50,9 @@ static int g_error_from_table = 0;
 /* Set by script_error_handler when the error object is the engine error
  * recorded in this eval (see is_engine_error), sent as SCRIPT_ERROR_ENGINE. */
 static int g_error_is_engine = 0;
+/* Set by script_error_handler when Redis 6.2's handler would have failed on
+ * the error object (see SCRIPT_ERROR_HANDLER). */
+static int g_error_handler_failed = 0;
 
 /* Registry references to the C functions the eval path calls in protected
  * mode. Pushing a C function creates a closure, which allocates and so can
@@ -292,35 +295,54 @@ static PtrLen reply_script_error(const char *msg, uint32_t line, uint8_t flags,
   return rb_finalize(&rb);
 }
 
+/* Line of `return i.source .. ':' .. i.currentline .. ': ' .. err` in Redis 6.2's
+ * error handler chunk, "@err_handler_def" (6.2.7 to 6.2.24; 8 in 6.2.0). */
+#define REDIS62_HANDLER_LINE 9
+
+/* What Redis 6.2 reports for an error value that is neither a string nor a
+ * number: its `__redis__err__handler` (scriptingInit, src/scripting.c)
+ * concatenates the value, which fails, and Lua calls the handler again with that
+ * failure. So the reply has the handler's own message, chunk and line instead of
+ * the script's (#102). Pushes the message; the globals are set after it, as the
+ * push may raise a memory error. A table's `__concat`, which 6.2 would call, is
+ * not honored: no script code runs in this handler. */
+static int redis62_handler_failure(lua_State *L) {
+  lua_pushfstring(L, "err_handler_def:%d: attempt to concatenate local 'err' (a %s value)",
+                  REDIS62_HANDLER_LINE, luaL_typename(L, 1));
+  g_error_line = REDIS62_HANDLER_LINE;
+  g_error_handler_failed = 1;
+  return 1;
+}
+
 /* lua_pcall message handler, run at the error point before the stack unwinds.
  * Mirrors Redis's `__redis__err__handler` (src/eval.c): it records the script
  * line where the error occurred, skipping C frames (e.g. the redis.call binding)
  * so the reported line is the script's call site, not the C boundary.
  *
  * It also turns the error object into the message run_script replies with, in
- * protected mode (a conversion may allocate):
- * - a table is a Redis 7 error object ({err=...}, as raised by redis.call or
+ * protected mode (a conversion may allocate). A number becomes its string form.
+ * In the Redis 7 error model:
+ * - a table is an error object ({err=...}, as raised by redis.call or
  *   error(redis.error_reply(...))): its `err` field, like
  *   luaExtractErrorInformation, or "ERR unknown error" when that is not a
  *   string (that fallback is derived from luaExtractErrorInformation in
- *   Valkey 8.0's src/script_lua.c, valkey-io/valkey#2229, BSD-3-Clause;
- *   "unknown error" in the Redis 6.2 model, where the message is sent as a
- *   string error and so gets its ERR code from the host, #93). Its
+ *   Valkey 8.0's src/script_lua.c, valkey-io/valkey#2229, BSD-3-Clause). Its
  *   `source`/`line` fields are not read: Redis's handler overwrites both with
- *   the error point, which is the line recorded here (#37);
- * - a number becomes its string form;
+ *   the error point, which is the line recorded here (#37). The message is
+ *   flagged (g_error_from_table, SCRIPT_ERROR_FROM_TABLE): Redis 7 replies
+ *   "-<err>" for it as-is, with no ERR code added (luaCallFunction in Valkey
+ *   8.0's src/script_lua.c, same in Redis 7.2.4) (#76);
  * - anything else becomes what Lua's tostring gives ("nil", "true", ...), which
  *   Redis's handler turns into "ERR <tostring(err)>" (the host adds the code).
- * A table's message is flagged (g_error_from_table, SCRIPT_ERROR_FROM_TABLE, in
- * the Redis 7 error model only): Redis 7 replies "-<err>" for it as-is, with no
- * ERR code added (luaCallFunction
- * in Valkey 8.0's src/script_lua.c, same in Redis 7.2.4) (#76).
+ * In the Redis 6.2 model any other value makes the handler itself fail, see
+ * redis62_handler_failure.
  * Whether the error object is this eval's engine error is decided here too
  * (g_error_is_engine), on the object itself rather than on its message. */
 static int script_error_handler(lua_State *L) {
   lua_Debug ar;
   g_error_line = 0;
   g_error_from_table = 0;
+  g_error_handler_failed = 0;
   for (int level = 1; lua_getstack(L, level, &ar); level++) {
     if (lua_getinfo(L, "Sl", &ar) && ar.currentline > 0) {
       g_error_line = (uint32_t)ar.currentline;
@@ -328,6 +350,9 @@ static int script_error_handler(lua_State *L) {
     }
   }
   g_error_is_engine = is_engine_error(L, 1);
+  if (!redis_table_errors() && !lua_isstring(L, 1)) {
+    return redis62_handler_failure(L);
+  }
   switch (lua_type(L, 1)) {
     case LUA_TSTRING:
       break;
@@ -337,11 +362,7 @@ static int script_error_handler(lua_State *L) {
     case LUA_TTABLE:
       lua_getfield(L, 1, "err");
       if (!lua_isstring(L, -1)) {
-        if (redis_table_errors()) {
-          lua_pushliteral(L, "ERR unknown error");
-        } else {
-          lua_pushliteral(L, "unknown error");
-        }
+        lua_pushliteral(L, "ERR unknown error");
       }
       lua_tostring(L, -1); /* a numeric err converts in place */
       g_error_from_table = 1;
@@ -1462,8 +1483,9 @@ static ShebangStatus parse_shebang(const char *script, size_t script_len, Sheban
 }
 
 /* Loads the script as the chunk "@user_script", like Redis (luaCreateFunction
- * in Valkey 8.0's src/eval.c, same in Redis 7.2.4; Redis 6.2 loads the body
- * wrapped in a function, under the same chunk name), without its shebang line.
+ * in Valkey 8.0's src/eval.c, same in Redis 7.2.4 and in 6.2's src/scripting.c
+ * since 6.2.7; 6.2.0-6.2.6 wrapped the body in a function, which is not
+ * emulated, #99), without its shebang line.
  * Pushes the compiled function and returns 0, or returns non-zero with the
  * error reply in `error` (the Lua stack may then hold a message). Runs no script
  * code, so neither the fuel hook nor the error handler runs. */
@@ -1519,6 +1541,7 @@ static PtrLen run_script(const char *script, size_t script_len, int has_args,
   g_error_line = 0;
   g_error_from_table = 0;
   g_error_is_engine = 0;
+  g_error_handler_failed = 0;
   // Like Redis (lua_pcall(lua, 0, 1, -2)), keep exactly one result: the first
   // value of a multi-value return, or nil when the script returns nothing.
   int status = lua_pcall(g_state, 0, 1, errfunc);
@@ -1537,12 +1560,11 @@ static PtrLen run_script(const char *script, size_t script_len, int has_args,
     return out;
   }
   if (status != 0) {
-    // The error handler ran (and set g_error_from_table / g_error_is_engine)
-    // only for LUA_ERRRUN; a memory error or a failing handler leaves a plain
-    // message. A table's `err` is sent as-is only in the Redis 7 error model:
-    // Redis 6.2 replies "-ERR Error running script ..." for every script
-    // error. An engine error is sent with the kind and name recorded when it
-    // was raised; its message is what the script saw (Redis's wording).
+    // The error handler ran (and set g_error_from_table / g_error_is_engine /
+    // g_error_handler_failed) only for LUA_ERRRUN; a memory error or a failing
+    // handler leaves a plain message. An engine error is sent with the kind
+    // and name recorded when it was raised; its message is what the script saw
+    // (Redis's wording).
     uint8_t flags = 0;
     EngineErrorInfo engine = {NULL, NULL, 0};
     if (status == LUA_ERRRUN) {
@@ -1554,8 +1576,10 @@ static PtrLen run_script(const char *script, size_t script_len, int has_args,
           engine.name = lua_tolstring(g_state, -1, &engine.name_len);
         }
         lua_insert(g_state, -2); /* keep the name referenced, below the message */
-      } else if (g_error_from_table && redis_table_errors()) {
+      } else if (g_error_from_table) {
         flags = SCRIPT_ERROR_FROM_TABLE;
+      } else if (g_error_handler_failed) {
+        flags = SCRIPT_ERROR_HANDLER;
       }
     }
     const char *err = lua_tostring(g_state, -1);

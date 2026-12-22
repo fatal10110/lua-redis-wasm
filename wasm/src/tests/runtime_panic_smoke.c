@@ -195,5 +195,14 @@ int main(void) {
   expect_error_reply(eval_str("error(\"user_script:1: Script attempted to access nonexistent "
                               "global variable 'undefined_global'\", 0)"),
                      REPLY_SCRIPT_ERROR, GLOBAL_READ_MSG);
+
+  /* Without COMPAT_TABLE_ERRORS (Redis 6.2), a value the 6.2 error handler
+   * cannot concatenate is reported as that handler's failure (#102). */
+  set_compat(0);
+  assert(reset() == 0);
+  expect_error_reply_flags(eval_str("error()"), REPLY_SCRIPT_ERROR,
+                           "err_handler_def:9: attempt to concatenate local 'err' (a nil value)",
+                           SCRIPT_ERROR_HANDLER);
+  expect_error_reply(eval_str("error('boom', 0)"), REPLY_SCRIPT_ERROR, "boom");
   return 0;
 }

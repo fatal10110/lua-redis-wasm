@@ -140,6 +140,14 @@ export const SCRIPT_ERROR_FROM_TABLE = 0x02;
 export const SCRIPT_ERROR_COMPILE = 0x04;
 
 /**
+ * REPLY_SCRIPT_ERROR flag: Redis 6.2's error handler failed on the error value
+ * (`error()`, `error({err=...})`, `error(true)`), so the line and the message
+ * are the handler's own, in the chunk `@err_handler_def` (#102). A string error
+ * with code `ERR`. Set only in the Redis 6.2 error model.
+ */
+export const SCRIPT_ERROR_HANDLER = 0x08;
+
+/**
  * An uncaught string (non-table) script error, or any script error in the
  * Redis 6.2 error model: Redis sends it with the `ERR` code in front (Redis 7's
  * error handler wraps it as `{err='ERR ' .. tostring(err)}`, Redis 6.2 replies

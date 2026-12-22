@@ -59,6 +59,12 @@ typedef enum ReplyType {
  * a string error (code ERR). Never set together with the other flags, and
  * never for a runtime error, whatever its text. */
 #define SCRIPT_ERROR_COMPILE 0x04u
+/* Redis 6.2's error handler failed on the error value (nil, a table, a boolean:
+ * anything it cannot concatenate), so `line` and the message are the handler's
+ * own, in its chunk "@err_handler_def" instead of "@user_script". Set only in
+ * the Redis 6.2 error model (no COMPAT_TABLE_ERRORS), never with the other
+ * flags. A string error (code ERR). */
+#define SCRIPT_ERROR_HANDLER 0x08u
 
 /* Flags of a script's shebang line ("#!lua flags=no-writes,..."), as
  * script_flags returns them. The engine parses them and enforces none: only the

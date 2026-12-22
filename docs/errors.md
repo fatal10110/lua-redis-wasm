@@ -49,17 +49,16 @@ uppercase token (`[A-Z][A-Z0-9]*`) into `code`; write `-<code> <err>`, or
   when its first word is not an uppercase code (`"oops something"`), and has
   CR/LF around the message after the code trimmed (`"\r\nboom"` → `boom`).
 - With `redis-6.2` string errors, which Redis 6.2 always sends as `-ERR ...`,
-  every script error takes the string rule: `error({err='MY boom'})` → code
-  `ERR`, `err` `MY boom`; `WRONGTYPE ...` → code `ERR`, `err` `WRONGTYPE ...`;
+  every script error takes the string rule: `WRONGTYPE ...` → code `ERR`, `err`
+  `WRONGTYPE ...`;
   a host error `ERR unknown command` → code `ERR`, `err`
   `ERR unknown command` (Redis 6.2 raises a command error's text as it is);
   `RESP version must be 2 or 3.` → code `ERR`; `"\r\nboom"` → `"  boom"`.
 - An error table (`error({err='MY custom'})`, `error(redis.error_reply('boom'))`,
   a `redis.call` error) is reported by its `err` field, like Redis 7.0+
   (`ERR unknown error` when `err` is not a string); other non-string values as
-  Lua's `tostring` renders them (`error(nil)` → `nil`). This applies to every
-  profile, `redis-6.2` included, although Redis 6.2 itself fails on a table
-  error (its error handler concatenates it as a string).
+  Lua's `tostring` renders them (`error(nil)` → `nil`). `redis-6.2` reports
+  neither: see [below](#error-values-redis-62-cannot-report).
 - The fuel-limit kill has code `ERR` and `err` `Script killed by fuel limit`,
   in every profile. So do the engine's own failures, uncaught, with their bare
   message: `reached lua stack limit` (a host reply nested too deeply for
@@ -78,7 +77,11 @@ Hosts should return plain, undecorated error messages from their callbacks.
 - `line` (1-based script line) and `sha` (the script's SHA1) are always set.
   Decorate the message with them as Redis does:
   `<message> script: <sha>, on @user_script:<line>.` (not for a compile
-  error, see below).
+  error, see below). Redis 6.2 words it
+  `-ERR Error running script (call to f_<sha>): @user_script:<line>: <err>`.
+- `source` is the chunk `line` is in, set only when that is not the script:
+  `@err_handler_def`, with `redis-6.2`. See
+  [Error values Redis 6.2 cannot report](#error-values-redis-62-cannot-report).
 - `kind` `compile` marks a script that did not compile; see
   [Compile errors](#compile-errors). Its `err` is Lua's message.
 - Any other `kind`, and `name`, are set only for errors the engine itself
@@ -138,6 +141,36 @@ engine.eval("local a = 1\nreturn +");
   such as `error("user_script:1: unexpected symbol near '+'", 0)` or the error
   of a `loadstring` inside the script, has no `kind`.
 
+### Error values Redis 6.2 cannot report
+
+Redis 6.2's error handler concatenates the error value to its position. That
+fails for anything but a string or a number, and Redis 6.2 then reports the
+handler's failure instead of the script's error. With `redis-6.2` (or
+`compat.tableErrors: false`) so does the engine:
+
+```ts
+engine.eval("error({err='WRONGTYPE x'})");
+// {
+//   err: Buffer.from("err_handler_def:9: attempt to concatenate local 'err' (a table value)"),
+//   code: Buffer.from("ERR"),
+//   meta: { source: "@err_handler_def", line: 9, sha: "..." },
+// }
+```
+
+`error()` and `error(nil)` give `(a nil value)`, `error(true)` gives
+`(a boolean value)`, and so on. To write any script error without a `kind` as
+Redis 6.2 does, use `meta.source`, and `@user_script` when it is not set:
+
+```ts
+const { source = "@user_script", line, sha } = reply.meta;
+const text = `-ERR Error running script (call to f_${sha}): ${source}:${line}: ${reply.err}`;
+```
+
+The line is the one of Redis 6.2.7 and later. Only an uncaught error is affected:
+`pcall` and `xpcall` give the script the value it raised. One difference remains:
+Redis 6.2 calls the `__concat` metamethod of an error table that has one, and the
+engine reports the failure for that table too.
+
 ### Shebang errors
 
 A script whose [`#!lua` line](compat.md#shebang-lines) is bad is rejected before
@@ -195,8 +228,8 @@ with the `ERR` code added when its message has none (`log sink down` →
 itself. So is an error thrown or returned by a `redisProps` host function (see
 [host-interface.md](host-interface.md#host-functions-on-the-redis-table)).
 The fuel-limit kill cannot be caught, and the `unknown error` fallback
-exists only for an uncaught error table; both reach the host as code `ERR` and
-their bare message.
+exists only for an uncaught error table (in the Redis 7 model); both reach the
+host as code `ERR` and their bare message.
 
 `redis.sha1hex` takes exactly one argument, as in Redis: no argument or more
 than one raises `wrong number of arguments`, which a script that catches it
