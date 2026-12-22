@@ -260,16 +260,51 @@ export type RedisHost = {
 };
 
 /**
+ * One Lua argument of a {@link RedisPropHandler}, with its Lua type: `nil` is
+ * `null`, a string is a `Buffer` (raw bytes), a boolean or a number is itself.
+ * Any other value has no JavaScript form, only its type name.
+ */
+export type RedisPropArg =
+  | null
+  | boolean
+  | number
+  | Buffer
+  | { type: "table" | "function" | "thread" | "userdata" };
+
+/**
+ * Host function behind a `redis.*` member (`{ call }` in {@link RedisProps}).
+ * Runs synchronously, inside the running script.
+ *
+ * The result is converted like a `redis.call` reply (so `null` is `false`, or
+ * `nil` after `redis.setresp(3)`); `undefined` returns no value at all. A
+ * returned `{ err }`, a throw or a malformed reply is raised in the script like
+ * an error of a built-in `redis.*` function: in the Redis 7 error model as an
+ * `{err=...}` table, with the `ERR` code added when the message has none, and
+ * with `redis-6.2` as the message itself.
+ *
+ * @param args - All arguments of the Lua call, `null` for each `nil`
+ * @param ctx - The caller, as for {@link RedisCallHandler}
+ */
+export type RedisPropHandler = (
+  args: RedisPropArg[],
+  ctx: RedisCallContext,
+) => ReplyValue | void;
+
+/**
  * A single host-injected `redis.*` property.
  *
  * - `{ value }`  -> `redis[name] = value` (a plain field).
  * - `{ returns }` -> `redis[name] = function(...) return <returns> end`. The stub
  *   ignores all arguments. `returns: null` makes it return nothing (a noop, e.g.
  *   `set_repl`).
+ * - `{ call }` -> `redis[name]` calls the host function with the Lua arguments and
+ *   returns its result, for a member that checks its arguments or depends on what
+ *   the script did.
  */
 export type RedisProp =
   | { value: string | number | boolean }
-  | { returns: string | number | boolean | null };
+  | { returns: string | number | boolean | null }
+  | { call: RedisPropHandler };
 
 /**
  * Map of `redis.*` member name -> prop. Injected onto the `redis` table at engine

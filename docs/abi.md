@@ -165,7 +165,15 @@ and the C side raises them as ordinary Lua errors.
 
 - `host_redis_props() -> ptr_len`
   - Output: encoded redisProps blob applied to the `redis` table at `init`/
-    `reset`, or `{0,0}` for none.
+    `reset`, or `{0,0}` for none (see [redisProps Encoding](#redisprops-encoding)).
+
+- `host_redis_prop_call(id, ptr, len) -> ptr_len`
+  - Calls a host function of the redisProps blob.
+  - Input: the function's id and the encoded arguments (see
+    [redisProps Encoding](#redisprops-encoding)).
+  - Output: encoded Reply buffer. An error reply is raised as a Lua error, like
+    a `host_redis_log` failure. `{0,0}` means the function returns no value.
+    `ptr == 0` with `len != 0` raises `host callback failed`.
 
 ## WASM Exports
 The WASM module exports the following functions:
@@ -252,6 +260,35 @@ struct ArgEntry {
 - Argument values are raw byte arrays.
 - No UTF-8 validation is performed.
 
+## redisProps Encoding
+The `host_redis_props` blob is a u32 count, then one entry per member:
+
+```
+struct PropEntry {
+  uint32_t name_len;
+  uint8_t name[name_len];
+  uint8_t kind;   // 0 = field, 1 = function
+  uint8_t vtype;
+  uint8_t payload[];
+}
+```
+
+The arguments of `host_redis_prop_call` are a u32 count, then a `vtype` and its
+payload per argument.
+
+| vtype | Value | Payload | Where |
+|---|---|---|---|
+| 0 | none (`nil`) | empty | both |
+| 1 | boolean | u8 | both |
+| 2 | number | f64 | both |
+| 3 | string | u32 length, bytes | both |
+| 4 | host function | u32 id, passed to `host_redis_prop_call` | blob, kind 1 only |
+| 5 | any other Lua value | its type name: u32 length, bytes | arguments only |
+
+A function (kind 1) with vtype 0 to 3 ignores its arguments and returns the value
+(nothing for vtype 0). A malformed blob, an unknown vtype included, makes `init` /
+`reset` return -1.
+
 ## Endianness
 - All integers are little-endian.
 
@@ -260,7 +297,9 @@ struct ArgEntry {
 - Host-side failures must map to `error` replies with Redis-like error strings.
 
 ## Versioning
-- ABI version: 5
+- ABI version: 6
+  - 6: the `host_redis_prop_call` import, and vtype 4 (host function) in the
+    `host_redis_props` blob.
   - 5: the `script_flags` export. With compat flag `0x80`, `eval`,
     `eval_with_args` and `compile` skip a `#!lua` shebang line, and reply with a
     plain error (0x05) when it is bad.

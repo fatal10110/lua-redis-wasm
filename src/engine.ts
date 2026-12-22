@@ -47,6 +47,7 @@
  * - `host_redis_pcall` - Handles redis.pcall() (returns errors)
  * - `host_redis_log` - Handles redis.log() messages
  * - `host_sha1hex` - Computes SHA1 hex digest
+ * - `host_redis_prop_call` - Calls a `{ call }` member of redisProps
  *
  * @module engine
  */
@@ -66,10 +67,13 @@ import type {
   StandaloneOptions,
   RedisProp,
   RedisProps,
+  RedisPropArg,
+  RedisPropHandler,
   CompatProfile,
   CompatOverrides,
 } from "./types.js";
 import {
+  decodePropArgs,
   decodeReply,
   encodeArgArray,
   encodeRedisProps,
@@ -810,6 +814,36 @@ function writeReplyImport(
 }
 
 /**
+ * Completes the import behind the `{ call }` members of redisProps: the encoded
+ * reply, or a zero PtrLen when the function returned `undefined` (no Lua value).
+ * Any throw becomes an error reply with the bare exception message; C raises it
+ * in the profile's error model, which decides whether it gets the `ERR` code. If
+ * no reply can be allocated, `{0, 1}` makes C raise "host callback failed".
+ */
+function writePropImport(
+  exports: WasmExports,
+  retPtr: number,
+  produce: () => ReplyValue | void,
+): void {
+  let out: PtrLen;
+  try {
+    const value = produce();
+    out = value === undefined ? NULL_PTR_LEN : encodeReplyToPtrLen(exports, value);
+  } catch (err) {
+    rethrowFault(err);
+    try {
+      out = encodeReplyToPtrLen(exports, {
+        err: Buffer.from(errorMessage(err), "utf8"),
+      });
+    } catch (fallbackErr) {
+      rethrowFault(fallbackErr);
+      out = { ptr: 0, len: 1 };
+    }
+  }
+  writePtrLen(exports.HEAPU8, retPtr, out);
+}
+
+/**
  * Completes a void host import (redis.log, redis.setresp): a zero PtrLen on
  * success; on failure `len != 0` with `ptr` holding the exception message (or 0
  * when it could not be allocated), which C raises as a Lua error (see abi.h).
@@ -860,6 +894,41 @@ function writeSha1Import(
 }
 
 /**
+ * Runs a host handler with the RedisCallContext of the Lua call being
+ * dispatched. `handler` names it in the error of a late `ctx.source` read.
+ */
+function withCallContext<T>(
+  exports: WasmExports,
+  handler: string,
+  run: (ctx: RedisCallContext) => T,
+): T {
+  // source is copied lazily: for loadstring code it is the whole chunk, and
+  // most handlers never read it. The pointer is only valid during the
+  // handler, so a first read after it returns throws instead of reading
+  // memory the chunk may no longer own.
+  const sourcePtr = exports._current_call_source?.() ?? 0;
+  let source: Buffer | undefined;
+  let done = false;
+  const ctx: RedisCallContext = {
+    line: exports._current_call_line?.() ?? 0,
+    get source() {
+      if (source === undefined && done) {
+        throw new Error(`ctx.source read after the ${handler} handler returned`);
+      }
+      const heap = exports.HEAPU8;
+      return (source ??= sourcePtr
+        ? readBytes(heap, sourcePtr, heap.indexOf(0, sourcePtr) - sourcePtr)
+        : Buffer.alloc(0));
+    },
+  };
+  try {
+    return run(ctx);
+  } finally {
+    done = true;
+  }
+}
+
+/**
  * Mutable handlers that can be swapped after WASM instantiation. The WASM
  * imports built in `load()` own the memory marshalling and exception
  * containment and delegate the host-facing work to these, which may throw.
@@ -870,6 +939,8 @@ type MutableHandlers = {
   call: (args: Buffer[]) => ReplyValue;
   pcall: (args: Buffer[]) => ReplyValue;
   props: (retPtr: number) => void;
+  /** Calls the redisProps host function with this id (see encodeRedisProps). */
+  propCall: (id: number, args: RedisPropArg[]) => ReplyValue | void;
   /**
    * Set when the props import failed during `_init` / `_reset`; rethrown by
    * create() / reset().
@@ -885,6 +956,7 @@ function idleHandlers(): Omit<MutableHandlers, "propsFault"> {
     call: () => null,
     pcall: () => null,
     props: () => {},
+    propCall: () => {},
   };
 }
 
@@ -1163,35 +1235,13 @@ export class LuaWasmModule {
     handlers: MutableHandlers,
     host: RedisHost,
   ): void {
-    const callHandler = (args: Buffer[], isPcall: boolean): ReplyValue => {
-      // source is copied lazily: for loadstring code it is the whole chunk, and
-      // most handlers never read it. The pointer is only valid during the
-      // handler, so a first read after it returns throws instead of reading
-      // memory the chunk may no longer own.
-      const sourcePtr = exports._current_call_source?.() ?? 0;
-      let source: Buffer | undefined;
-      let done = false;
-      const ctx: RedisCallContext = {
-        line: exports._current_call_line?.() ?? 0,
-        get source() {
-          if (source === undefined && done) {
-            throw new Error("ctx.source read after the redis.call handler returned");
-          }
-          const heap = exports.HEAPU8;
-          return (source ??= sourcePtr
-            ? readBytes(heap, sourcePtr, heap.indexOf(0, sourcePtr) - sourcePtr)
-            : Buffer.alloc(0));
-        },
-      };
-      // A throw becomes an error reply in the import guard (writeReplyImport).
-      try {
-        return isPcall
+    // A throw becomes an error reply in the import guard (writeReplyImport).
+    const callHandler = (args: Buffer[], isPcall: boolean): ReplyValue =>
+      withCallContext(exports, "redis.call", (ctx) =>
+        isPcall
           ? host.redisPcall.call(host, args, ctx)
-          : host.redisCall.call(host, args, ctx);
-      } finally {
-        done = true;
-      }
-    };
+          : host.redisCall.call(host, args, ctx),
+      );
 
     handlers.log = (level: number, message: Buffer): void => {
       host.log(level, message);
@@ -1278,12 +1328,23 @@ export async function load(options: LoadOptions = {}): Promise<LuaWasmModule> {
         writePtrLen(exports.HEAPU8, retPtr, NULL_PTR_LEN);
       }
     },
+    host_redis_prop_call: (retPtr: number, id: number, ptr: number, len: number) =>
+      writePropImport(exports, retPtr, () =>
+        handlers.propCall(id, decodePropArgs(readBytes(exports.HEAPU8, ptr, len))),
+      ),
   };
 
   ({ exports } = await loadModule(options, hostImports));
 
-  // Wire the props handler now that we have real exports + the encoded blob.
-  handlers.props = makePropsHandler(exports, encodeRedisProps(options.redisProps));
+  // Wire the props handlers now that we have real exports + the encoded blob.
+  // They belong to the module, not the host: a standalone engine has them too.
+  const propFunctions: RedisPropHandler[] = [];
+  handlers.props = makePropsHandler(
+    exports,
+    encodeRedisProps(options.redisProps, propFunctions),
+  );
+  handlers.propCall = (id: number, args: RedisPropArg[]): ReplyValue | void =>
+    withCallContext(exports, "redisProps", (ctx) => propFunctions[id](args, ctx));
 
   return new LuaWasmModule(exports, handlers, options);
 }
@@ -1317,6 +1378,8 @@ export type {
   LoadOptions,
   RedisProp,
   RedisProps,
+  RedisPropArg,
+  RedisPropHandler,
   CompatProfile,
   CompatOverrides,
 };

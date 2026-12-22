@@ -38,3 +38,10 @@ PtrLen host_sha1hex(uint32_t ptr, uint32_t len) {
 }
 
 PtrLen host_redis_props(void) { return (PtrLen){0, 0}; }
+
+PtrLen host_redis_prop_call(uint32_t id, uint32_t ptr, uint32_t len) {
+  (void)id;
+  (void)ptr;
+  (void)len;
+  return (PtrLen){0, 0};
+}

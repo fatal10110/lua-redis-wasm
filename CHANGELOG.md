@@ -17,9 +17,24 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and `0x100`. A custom `.wasm` built from 2.1.0 (ABI 4) still runs scripts, but
   rejects shebang lines as before, and `scriptFlags()` throws with it; rebuild it
   from this release. The bundled files need no action.
+- **Host functions in `redisProps`** (#104): `{ call: (args, ctx) => reply }` makes
+  a `redis.*` member that gets the Lua arguments and returns the host's reply, so
+  `redis.set_repl()` can check its argument and `redis.replicate_commands()` can
+  return false on Redis 6.2. Before, a member was a constant or a stub that ignored
+  its arguments. An error is raised like one of `redis.log`. See
+  [docs/host-interface.md](docs/host-interface.md#host-functions-on-the-redis-table).
+- The `RedisPropHandler` and `RedisPropArg` types.
+- **WASM ABI version 6**: the `host_redis_prop_call` import and the host function
+  type in the `redisProps` blob. A custom `.wasm` built from an older ABI works as
+  before without a `{ call }` member; with one, creating the engine throws `Failed
+  to initialize Lua WASM engine`. Rebuild it from this release. The bundled files
+  need no action.
 
 ### Fixed
 
+- **An error inside an array or map reply of `redis.pcall`** (#104) is an error
+  table in the script, as with `redis-6.2`. Before, with every other profile, the
+  script failed with `Attempt to modify a readonly table`.
 - **Scripts that start with a `#!lua` line run** (#98), as in Redis 7.0+ and
   Valkey. Before, every profile rejected them with `user_script:1: unexpected
   symbol near '#'`. Line numbers in errors still count the line. A bad line

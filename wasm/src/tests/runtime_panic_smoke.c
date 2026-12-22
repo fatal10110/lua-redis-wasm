@@ -41,7 +41,7 @@ static void expect_int(const char *script, int64_t expected) {
   free_mem(reply.ptr);
 }
 
-_Static_assert(REDIS_LUA_WASM_ABI_VERSION == 5, "script error payload layout below is ABI 5");
+_Static_assert(REDIS_LUA_WASM_ABI_VERSION == 6, "script error payload layout below is ABI 6");
 
 static PtrLen compile_str(const char *script) {
   uint32_t len = (uint32_t)strlen(script);

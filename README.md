@@ -337,6 +337,24 @@ const engine = await LuaEngine.create({
 arguments and returns the given value (`null` returns nothing). When the
 `server` alias is enabled, it sees the same members.
 
+`{ call }` sets a function that runs in your host, for a member that checks its
+arguments or depends on what the script did:
+
+```typescript
+redisProps: {
+  set_repl: {
+    call(args) {
+      if (args.length !== 1) {
+        throw new Error("redis.set_repl() requires one argument."); // raised in the script
+      }
+    },
+  },
+}
+```
+
+Details:
+[docs/host-interface.md](docs/host-interface.md#host-functions-on-the-redis-table).
+
 ### Run pure Lua without a host
 
 `LuaEngine.createStandalone()` creates an engine with no host callbacks, for
@@ -523,7 +541,7 @@ function describe(reply: ReplyValue): string {
 Types: `EngineOptions`, `StandaloneOptions`, `LoadOptions`, `EngineLimits`,
 `RedisHost`, `RedisCallHandler`, `RedisCallContext`, `RedisLogHandler`,
 `ReplyValue`, `ReplyError`, `ReplyErrorMeta`, `CompatProfile`, `CompatOverrides`,
-`ScriptFlag`, `RedisProp`, `RedisProps`.
+`ScriptFlag`, `RedisProp`, `RedisProps`, `RedisPropHandler`, `RedisPropArg`.
 
 ## Included Lua libraries
 
