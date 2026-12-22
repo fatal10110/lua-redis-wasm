@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#define REDIS_LUA_WASM_ABI_VERSION 4
+#define REDIS_LUA_WASM_ABI_VERSION 5
 
 #ifdef __cplusplus
 extern "C" {
@@ -60,6 +60,19 @@ typedef enum ReplyType {
  * never for a runtime error, whatever its text. */
 #define SCRIPT_ERROR_COMPILE 0x04u
 
+/* Flags of a script's shebang line ("#!lua flags=no-writes,..."), as
+ * script_flags returns them. The engine parses them and enforces none: only the
+ * host knows which commands write, or whether it is a cluster. */
+#define SCRIPT_FLAG_NO_WRITES 0x01u
+#define SCRIPT_FLAG_ALLOW_OOM 0x02u
+#define SCRIPT_FLAG_ALLOW_STALE 0x04u
+#define SCRIPT_FLAG_NO_CLUSTER 0x08u
+#define SCRIPT_FLAG_ALLOW_CROSS_SLOT_KEYS 0x10u
+/* No shebang line, a bad one, or a profile without shebangs. */
+#define SCRIPT_FLAGS_NONE (-1)
+/* The heap has no room to parse the line. */
+#define SCRIPT_FLAGS_NO_MEMORY (-2)
+
 #if defined(__GNUC__)
 typedef struct __attribute__((packed)) ReplyHeader {
   uint8_t type;
@@ -114,9 +127,13 @@ PtrLen eval_with_args(uint32_t script_ptr, uint32_t script_len, uint32_t args_pt
                       uint32_t args_len, uint32_t keys_count);
 /* Compiles a script without running it or changing the VM: an encoded
  * REPLY_NULL when it compiles, else the compile error eval would give
- * (REPLY_SCRIPT_ERROR, SCRIPT_ERROR_COMPILE), or a REPLY_ERROR when it cannot
- * compile anything (no VM, or a script is running), as eval replies then. */
+ * (REPLY_SCRIPT_ERROR, SCRIPT_ERROR_COMPILE), or a REPLY_ERROR for a bad shebang
+ * line, or when it cannot compile anything (no VM, or a script is running), as
+ * eval replies then. */
 PtrLen compile(uint32_t ptr, uint32_t len);
+/* The SCRIPT_FLAG_* bits of a script's shebang line (0: a shebang without
+ * flags), SCRIPT_FLAGS_NONE or SCRIPT_FLAGS_NO_MEMORY. */
+int32_t script_flags(uint32_t ptr, uint32_t len);
 void set_limits(uint32_t max_fuel, uint32_t max_reply_bytes, uint32_t max_arg_bytes);
 void set_compat(uint32_t flags);
 uint32_t current_call_source(void);

@@ -302,6 +302,7 @@ a single behavior, add `compat` on top of the profile:
 | `serverAlias` | Expose `server` as an alias of `redis`. |
 | `reseedRandom` | Reseed `math.random` with 0 before every script. |
 | `tableErrors` | Use Redis 7 error tables (`false` gives Redis 6.2 string errors). |
+| `shebang` | Accept a `#!lua flags=...` first line (every profile but `redis-6.2`). |
 
 ```typescript
 // Redis 8.0, but with Redis 6.2 string errors
@@ -508,6 +509,7 @@ function describe(reply: ReplyValue): string {
 | `engine.eval(script)` | Run a script; returns a `ReplyValue`. |
 | `engine.evalWithArgs(script, keys, args)` | Run a script with `KEYS` and `ARGV`. |
 | `engine.compile(script)` | Compile a script without running it; returns `null` or the compile error reply. |
+| `engine.scriptFlags(script)` | The flags in the script's `#!lua flags=...` line, or `null` without one. The host enforces them. |
 | `engine.reset()` | Replace the Lua VM with a fresh one. |
 | `engine.dispose()` | Release the engine. |
 | `engine.getLimits()` | The limits the engine was created with. |
@@ -521,7 +523,7 @@ function describe(reply: ReplyValue): string {
 Types: `EngineOptions`, `StandaloneOptions`, `LoadOptions`, `EngineLimits`,
 `RedisHost`, `RedisCallHandler`, `RedisCallContext`, `RedisLogHandler`,
 `ReplyValue`, `ReplyError`, `ReplyErrorMeta`, `CompatProfile`, `CompatOverrides`,
-`RedisProp`, `RedisProps`.
+`ScriptFlag`, `RedisProp`, `RedisProps`.
 
 ## Included Lua libraries
 

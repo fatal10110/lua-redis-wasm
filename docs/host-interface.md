@@ -158,7 +158,7 @@ function scriptLoad(body: Buffer): string {
     if (reply.meta?.kind === "compile") {
       throw new Error(`ERR Error compiling script (new function): ${reply.err}`);
     }
-    throw new Error(`${reply.code ?? "ERR"} ${reply.err}`); // no VM, nested call
+    throw new Error(`${reply.code ?? "ERR"} ${reply.err}`); // bad shebang, no VM, nested call
   }
   const sha = createHash("sha1").update(body).digest("hex");
   scripts.set(sha, body);
@@ -171,9 +171,35 @@ same way: `-ERR Error compiling script (new function): <err>`, without the
 `script: <sha>, on @user_script:<line>.` suffix other script errors get. This
 is Redis's wording on every version (6.2 to 8.x, Valkey 8.0 and 9.0).
 
-A reply from `compile` without `meta` means nothing was compiled: `compile` was
-called from a host callback (see above), or there is no Lua VM
-(`ERR Lua VM not initialized`, after a failed `reset()`).
+A reply from `compile` without `meta` means nothing was compiled: the script has
+a bad [`#!lua` line](errors.md#shebang-errors), `compile` was called from a host
+callback (see above), or there is no Lua VM (`ERR Lua VM not initialized`, after
+a failed `reset()`).
+
+## Script flags
+
+A script can declare flags in a shebang line, `#!lua flags=no-writes,allow-oom`
+(see [compat.md](compat.md#shebang-lines)). The engine checks the line and skips
+it, but enforces no flag: only the host knows which commands write, whether it is
+out of memory, or whether it is a cluster. `engine.scriptFlags(script)` returns
+the flags, so the host can store them with the script:
+
+```ts
+const flags = engine.scriptFlags(body); // ["no-writes", "allow-oom"], [] or null
+
+// in redisCall / redisPcall, for the script that is running:
+if (flags?.includes("no-writes") && isWriteCommand(args)) {
+  throw new Error("ERR Write commands are not allowed from read-only scripts.");
+}
+```
+
+- `null` means no shebang, a bad one, or a profile without shebangs
+  (`redis-6.2`). `[]` means a shebang without flags. Redis treats the two
+  differently: a script without a shebang runs in a backwards compatible mode, one
+  with a shebang gets the stricter rules unless a flag relaxes them.
+- Checks Redis makes before it runs the script (`scriptPrepareForRun` in Valkey
+  8.0's `src/script.c`) belong before `eval`.
+- It does not use the Lua VM, so it can be called from a host callback.
 
 ## ReplyValue
 

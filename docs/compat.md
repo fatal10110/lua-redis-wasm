@@ -41,14 +41,50 @@ module as a bitmask (`set_compat`):
 | `server` alias of `redis` (`serverAlias`) | `0x04` | off | off | off | on | on |
 | reseed `math.random` before every script (`reseedRandom`) | `0x08` | on | off | off | off | off |
 | Redis 7 error model (`tableErrors`) | `0x10` | off | on | on | on | on |
+| `#!lua` shebang line (`shebang`) | `0x80` | off | on | on | on | on |
 | `Invalid debug level.` wording (profile only) | `0x20` | on | on | off | off | off |
 | Valkey wording (profile only) | `0x40` | off | off | off | on | off |
+| Valkey 9.0 shebang rules (profile only) | `0x100` | off | off | off | `valkey-9.0` only | off |
 
-Profiles in the same column behave identically. With no profile the behavior
+Profiles in the same column behave identically, except that `valkey-9.0` reads a
+shebang line differently (see [Shebang lines](#shebang-lines)). With no profile the behavior
 is that of `valkey-8.0`, except for the wording: the `redis.log` arity error
 names `redis.log()` and a bad `redis.call` / `redis.pcall` argument says `Lua
-redis lib command arguments ...`, as in Redis 7.4+. The two wording bits follow
-the profile only and have no `compat` override.
+redis lib command arguments ...`, as in Redis 7.4+. The bits marked
+"profile only" have no `compat` override.
+
+## Shebang lines
+
+From Redis 7.0 on, a script may start with a line that names its engine and
+flags:
+
+```
+#!lua flags=no-writes,allow-stale
+return redis.call('get', KEYS[1])
+```
+
+- The script must start with `#!`. The line is skipped, and its newline is kept,
+  so line numbers in errors count it. `meta.sha` covers the whole body.
+- It is split like command arguments (quotes and escapes work). The only option is
+  `flags=`, with `no-writes`, `allow-oom`, `allow-stale`, `no-cluster` and
+  `allow-cross-slot-keys`.
+- A bad line is an error of its own, see
+  [errors.md](errors.md#shebang-errors).
+- The engine does not enforce flags. The host reads them with
+  `engine.scriptFlags(script)`, see
+  [host-interface.md](host-interface.md#script-flags).
+- `redis-6.2` has no shebangs: the line is a syntax error near `#`. Override with
+  `compat.shebang`.
+
+Redis 7.0 to 8.0 and Valkey 8.0 behave the same. `valkey-9.0` differs in the
+following, and nothing overrides it:
+
+| | up to Redis 8.0 / Valkey 8.0 | Valkey 9.0 |
+|---|---|---|
+| unknown engine | `Unexpected engine in script shebang: #!x` | `Could not find scripting engine 'x'` |
+| engine name | exactly `lua` | any case (`#!LUA`) |
+| checked first | the engine | the options |
+| text right after a closing quote | `Invalid engine in script shebang` | part of the same argument |
 
 ## Host-Injectable `redis.*` Props
 

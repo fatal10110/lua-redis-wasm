@@ -197,9 +197,19 @@ The WASM module exports the following functions:
     compiles, else the script error `eval` would give for it (0x06 with
     `SCRIPT_ERROR_COMPILE`). The compiled function is dropped: no script code
     runs, no fuel is charged, KEYS/ARGV and the Lua stack are untouched. Like
-    `eval`, it replies with a plain error (0x05) while an eval is active
+    `eval`, it replies with a plain error (0x05) for a bad shebang line
+    (`ERR Unexpected flag in script shebang: x`), while an eval is active
     (`ERR nested eval is not supported: a script is already running`) or when
     there is no VM (`ERR Lua VM not initialized`).
+
+- `script_flags(ptr, len) -> int`
+  - Parses the shebang line of a Lua script buffer (`LuaEngine.scriptFlags()`).
+    Returns a bitmask of its flags: `0x01` `no-writes`, `0x02` `allow-oom`,
+    `0x04` `allow-stale`, `0x08` `no-cluster`, `0x10` `allow-cross-slot-keys`
+    (0 for a shebang without flags). Returns -1 when the script has no shebang
+    line, a bad one, or the compat flags have no `0x80`; -2 when the heap has no
+    room to parse the line. Does not touch the VM, so it works while an eval is
+    active and without a VM.
 
 - `alloc(size) -> ptr`
   - Allocates `size` bytes in linear memory. The heap is fixed-size (64 MB)
@@ -250,7 +260,10 @@ struct ArgEntry {
 - Host-side failures must map to `error` replies with Redis-like error strings.
 
 ## Versioning
-- ABI version: 4
+- ABI version: 5
+  - 5: the `script_flags` export. With compat flag `0x80`, `eval`,
+    `eval_with_args` and `compile` skip a `#!lua` shebang line, and reply with a
+    plain error (0x05) when it is bad.
   - 4: compile errors carry `SCRIPT_ERROR_COMPILE` (`0x04`), and the `compile`
     export compiles a script without running it.
   - 3: an engine error (`SCRIPT_ERROR_ENGINE`) carries its kind and name in
