@@ -3,9 +3,17 @@
   "worktrees": "../lua-redis-wasm-worktrees",
   "base": "main",
   "requiredChecks": ["build-and-test"],
-  "worktreeSetup": "git submodule update --init --recursive && npm ci",
+  "worktreeSetup": "git submodule update --init --depth 1 && npm ci --no-audit --no-fund && ./wasm/build/docker-build.sh && npm run build:ts",
+  "skills": {
+    "dir": ".claude/skills",
+    "implement": "lua-redis-implement",
+    "review": "lua-redis-review",
+    "fixComments": "lua-redis-fix-comments"
+  },
   "text": {
-    "env": "Node.js 22 or later. The WASM build and the native smoke tests run in Docker. The vendor/valkey submodule holds the Lua 5.1 sources and is empty until it is initialized.",
-    "checks": "Run the same steps as .github/workflows/ci.yml, in this order: ./wasm/build/docker-build.sh, ./wasm/build/docker-test.sh, npm ci, npm run build:ts, npm run test:skip-wasm. If Docker is not available, run only npm ci, npm run build:ts and npm run test:skip-wasm, and say in the PR body which steps did not run."
+    "env": "- The project rules (R1-R13, the files that change together, how to compare with real servers) are in {{root}}/.claude/skills/lua-redis-implement/references/project-rules.md. The architecture is in CLAUDE.md, the specs in docs/.\n- Docker is required: the WASM build, the smoke tests and the comparison with real servers run in it. The worktree setup builds the WASM once; a build older than the last change in wasm/ tests old code.\n- vendor/valkey is a pinned submodule. Read it, never edit it.",
+    "checks": "- While iterating: `node --test --test-timeout=60000 --import tsx test/<name>.test.ts` for the test files your change affects. After any change in wasm/, run `./wasm/build/docker-build.sh` first.\n- Before every push, and in review round 1, run what CI runs: `./wasm/build/docker-build.sh`, `./wasm/build/docker-test.sh`, `npx tsc --noEmit`, `npm run build:ts`, `npm run test:skip-wasm`. The two Docker steps may be left out only when nothing in wasm/ or vendor/ differs from the base.\n- Without a built WASM most of the suite fails. If Docker does not work, do not report the tests as passed: say in the PR body that only CI verified the change.\n- The PR body lists the commands you ran and their results.",
+    "conflict": "Conflicts in CHANGELOG.md under [Unreleased] are mechanical: keep the entries of both sides. If both sides changed the ABI, the merged version needs one new number and one entry in docs/abi.md; that is semantic.",
+    "preflight": "`docker info` works in the environment the lanes run in. If it fails and dockerd is installed, start it: `nohup dockerd >/tmp/dockerd.log 2>&1 &`."
   }
 }
