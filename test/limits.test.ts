@@ -212,6 +212,15 @@ test("maxFuel: each loop of the matcher is charged for its length", FUEL_TIMEOUT
     "back-references to one byte": "return string.find(string.rep('a', 1.2e6), '^(a)' .. string.rep('%1', 1.1e6))",
     "optional items at the end": "return string.find('', string.rep('a?', 1.1e6))",
     "short frontiers": "return string.find('a', '^a' .. string.rep('%f[%z]', 1.1e6))",
+    // A set that is never closed is read to the end of the pattern, for an error
+    // the script can catch.
+    "unclosed set": "local p = '[' .. string.rep('a', 1e6)\nfor i = 1, 12 do pcall(string.match, 'a', p) end",
+    "unclosed set, ] first":
+      "local p = '[^]' .. string.rep('a', 1e6)\nfor i = 1, 12 do pcall(string.match, 'a', p) end",
+    "unclosed set, ] escaped":
+      "local p = '[' .. string.rep('a', 1e6) .. '%]'\nfor i = 1, 12 do pcall(string.match, 'a', p) end",
+    "unclosed frontier set":
+      "local p = '%f[' .. string.rep('a', 1e6)\nfor i = 1, 12 do pcall(string.match, 'a', p) end",
   };
   for (const [name, script] of Object.entries(killed)) {
     const reply = engine.eval(script);

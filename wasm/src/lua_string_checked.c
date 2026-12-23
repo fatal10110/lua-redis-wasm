@@ -64,6 +64,30 @@ static const char *charged_classend(lua_State *L, const char *p, const char *end
   return end;
 }
 
+/* The end of the [set] at `p`, found as classend() does it. NULL if `p` is not at a
+ * set, or if the set is never closed. classend() raises an error for the latter
+ * once it has read the rest of the pattern, and a script can catch that and go on,
+ * so the bytes are charged here. */
+static const char *charged_set_end(lua_State *L, const char *p) {
+  const char *start = p;
+  if (*p++ != '[') {
+    return NULL;
+  }
+  if (*p == '^') {
+    p++;
+  }
+  do {
+    if (*p == '\0') {
+      charge_steps(L, (size_t)(p - start) / BYTES_PER_STEP);
+      return NULL;
+    }
+    if (*(p++) == '%' && *p != '\0') {
+      p++;
+    }
+  } while (*p != ']');
+  return p + 1;
+}
+
 /* matchbalance() returned `res`: it has scanned from `s` to there, or to the end
  * of the subject; nothing if `s` is not at the opening character. */
 static const char *charged_matchbalance(lua_State *L, const char *s, const char *p,
@@ -169,7 +193,8 @@ static const char *charged_strpbrk(lua_State *L, const char *p, const char *set)
  * classend, so that charge stands for both. */
 #define classend(ms, p) HOOKED(classend, DECL_##p)(ms, p)
 #define classend_DECLARED(ms, p) classend(ms, p)
-#define classend_CALLED(ms, p) charged_classend((ms)->L, p, classend(ms, p))
+#define classend_CALLED(ms, p) \
+  charged_classend((ms)->L, p, charged_set_end((ms)->L, p) ?: classend(ms, p))
 
 #define matchbalance(ms, s, p) HOOKED(matchbalance, DECL_##p)(ms, s, p)
 #define matchbalance_DECLARED(ms, s, p) matchbalance(ms, s, p)
