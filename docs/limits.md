@@ -36,7 +36,7 @@ All limits are enforced by the WASM runtime.
   of 1000, not Redis's wall-clock `lua-time-limit` / `busy-reply-threshold`. The
   engine runs one script synchronously, so there is no `BUSY` reply,
   `SCRIPT KILL` or `SHUTDOWN NOSAVE`, and time spent in host callbacks or inside
-  C functions other than those of pattern matching is not charged (see
+  C functions other than for matching and searching is not charged (see
   [Limit wall-clock time](#limit-wall-clock-time)).
 - Each evaluation starts with the full budget.
 - A script that spends the budget aborts with
@@ -70,12 +70,15 @@ All limits are enforced by the WASM runtime.
   or found equal. An ordinary search costs about 0.01 to 0.1 instructions per
   byte of the subject; one that compares long equal parts again and again, such as
   looking for `('a'):rep(1e5) .. 'b'` in `('a'):rep(2e5)`, is killed.
+- Without `plain`, `string.find` first reads the pattern up to its first special
+  character, which costs one step for every 8 bytes.
 
 ## Limit wall-clock time
 `maxFuel` does not bound time. These are not charged:
 - host callbacks;
-- C functions other than those of pattern matching (`string.find`, `match`,
-  `gmatch`, `gsub`). Many take time in proportion to the data they handle, so a
+- C functions, except for the matching and searching done by `string.find`,
+  `match`, `gmatch` and `gsub`. Copying a result is not charged, also when `gsub`
+  does it. Many C functions take time in proportion to the data they handle, so a
   loop that calls one on a long string can run for hours within the default
   budget: each call costs a few instructions, whatever the length.
 

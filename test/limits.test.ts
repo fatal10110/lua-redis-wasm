@@ -298,6 +298,10 @@ test("maxFuel: each part of a plain string.find is charged", FUEL_TIMEOUT, async
     "bytes passed over, no match": "local s = string.rep('a', 1e6)\nfor i = 1, 12 do string.find(s, 'b', 1, true) end",
     "bytes passed over, match":
       "local s = string.rep('a', 1e6) .. 'b'\nfor i = 1, 12 do string.find(s, 'b', 1, true) end",
+    "bytes that are equal, match": "local s = string.rep('a', 1e6)\nfor i = 1, 12 do string.find(s, s, 1, true) end",
+    // Without plain = true the pattern is first read for special characters.
+    "pattern without special characters": "local p = string.rep('a', 1e6)\nfor i = 1, 12 do string.find('', p) end",
+    "pattern with one at the end": "local p = string.rep('a', 1e6) .. '%a'\nfor i = 1, 12 do string.find('', p) end",
   };
   for (const [name, script] of Object.entries(killed)) {
     const reply = engine.eval(script);
@@ -323,14 +327,16 @@ test("maxFuel: a script cannot catch the kill of a plain string.find", FUEL_TIME
 });
 
 test("maxFuel: ordinary plain searches over 1 MB cost little", FUEL_TIMEOUT, async () => {
-  // Five searches in 2% of the default budget.
+  // Six searches in 2% of the default budget. The last one would cost all of it
+  // if each place were charged for the whole length of the searched string.
   const engine = await engineWith({ maxFuel: 200_000 });
   const reply = engine.eval(`local s = string.rep('The quick brown fox, id=42; jumps over the lazy dog.\\n', 20000)
 return {
   #s, s:find('nothing like this', 1, true) or 0, s:find('the lazy cat', 1, true) or 0,
   s:find('d', #s - 5, true) or 0, (s .. 'end'):find('end', 1, true), (s:find(s, 1, true)),
+  s:find(string.rep('o', 10000), 1, true) or 0,
 }`);
-  assert.deepEqual(reply, [1060000, 0, 0, 1059996, 1060001, 1]);
+  assert.deepEqual(reply, [1060000, 0, 0, 1059996, 1060001, 1, 0]);
 });
 
 // =============================================================================

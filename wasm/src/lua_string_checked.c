@@ -131,6 +131,14 @@ static const char *charged_lmemfind(lua_State *L, const char *s1, size_t l1, con
   return NULL;
 }
 
+/* strpbrk(), which string.find calls without plain = true to look for special
+ * characters in the pattern, charged for the bytes it reads. */
+static const char *charged_strpbrk(lua_State *L, const char *p, const char *set) {
+  size_t len = strcspn(p, set);
+  charge_steps(L, len / BYTES_PER_STEP);
+  return p[len] != '\0' ? p + len : NULL;
+}
+
 /* A macro named like a function also expands where the function is declared or
  * defined. There its last argument is a parameter declaration, which starts with
  * `const`, `int` or `size_t`, and in a call it is an expression.
@@ -188,5 +196,9 @@ static const char *charged_lmemfind(lua_State *L, const char *s1, size_t l1, con
 #define lmemfind(s1, l1, s2, l2) HOOKED(lmemfind, DECL_##l2)(s1, l1, s2, l2)
 #define lmemfind_DECLARED(s1, l1, s2, l2) __attribute__((unused)) lmemfind(s1, l1, s2, l2)
 #define lmemfind_CALLED(s1, l1, s2, l2) charged_lmemfind(L, s1, l1, s2, l2)
+
+/* Called in str_find_aux only. */
+#undef strpbrk
+#define strpbrk(p, set) charged_strpbrk(L, p, set)
 
 #include "lstrlib.c"

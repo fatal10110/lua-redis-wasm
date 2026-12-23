@@ -131,9 +131,10 @@ We regularly update dependencies to address security vulnerabilities:
 ## Known Limitations
 
 - **Sandboxing**: While WASM provides isolation, it's not a complete security sandbox
-- **Fuel gap**: time spent in host callbacks and in C functions other than those
-  of pattern matching, such as `string.reverse` on long strings, is not charged
-  against `maxFuel` (see [docs/limits.md](docs/limits.md#limit-wall-clock-time))
+- **Fuel gap**: time spent in host callbacks and in C functions, such as
+  `string.reverse` on long strings, is not charged against `maxFuel`, except for
+  pattern matching and the search of `string.find` (see
+  [docs/limits.md](docs/limits.md#limit-wall-clock-time))
 - **Side channels**: Timing attacks may be possible
 - **Resource monitoring**: Host is responsible for monitoring overall system resources
 

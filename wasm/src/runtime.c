@@ -978,8 +978,8 @@ static uint32_t current_script_line(lua_State *L) {
 static void fuel_hook(lua_State *L, lua_Debug *ar);
 
 /* Charges FUEL_HOOK_STEP instructions and kills the script once the budget is
- * spent. Called by the count hook, for each new coroutine and by the pattern
- * matcher (lua_string_checked.c). Like Redis's
+ * spent. Called by the count hook, for each new coroutine, and by the pattern
+ * matcher and string.find (lua_string_checked.c). Like Redis's
  * luaMaskCountHook after SCRIPT KILL, the kill then re-hooks the thread to fire
  * on every instruction and line, so the error is raised again right after any
  * pcall that catches it and keeps propagating until it escapes every pcall.
