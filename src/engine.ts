@@ -25,6 +25,7 @@
  * │  - eval(script)                                             │
  * │  - evalWithArgs(script, keys, args)                         │
  * │  - compile(script) (check only, for SCRIPT LOAD)            │
+ * │  - scriptFlags(script) (flags of the #!lua line)            │
  * │  - reset() (fresh Lua VM), dispose() (release the instance) │
  * └─────────────────────────────────────────────────────────────┘
  * ```
@@ -327,8 +328,8 @@ export class LuaEngine {
   /**
    * Evaluates a Lua script and returns the result.
    *
-   * The script is executed in a fresh Lua environment. Return values
-   * are converted to JavaScript types:
+   * Scripts share one Lua VM but cannot create or change globals; `reset()`
+   * replaces the VM. Return values are converted to JavaScript types:
    * - Lua numbers -> JavaScript number or bigint
    * - Lua strings -> Buffer (binary-safe)
    * - Lua tables -> Array

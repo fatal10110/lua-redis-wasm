@@ -1,7 +1,10 @@
-# Binary-Safe ABI Specification
+# Binary ABI
+
+This page is for contributors, and for hosts that use `redis_lua.wasm` without the
+JavaScript package. Applications that use `LuaEngine` don't need it.
 
 ## Overview
-This document defines the ABI between the Node.js host and the Lua 5.1 WASM module.
+This document defines the ABI between the JavaScript host and the Lua 5.1 WASM module.
 All data is binary-safe and passed as pointer + length pairs into WASM linear memory.
 No null-termination or UTF-16 string conversion is permitted.
 
@@ -258,6 +261,24 @@ The WASM module exports the following functions:
   - Sets optional runtime limits. A `max_reply_bytes` or `max_arg_bytes` of 0
     disables that limit; a `max_fuel` of 0 keeps the current fuel budget
     (10,000,000 instructions by default).
+
+- `set_compat(flags) -> void`
+  - Selects the version-dependent behaviors, as a bitmask of the flags below. Call it
+    before `init`.
+
+    | Flag | Behavior | `compat` key |
+    |---|---|---|
+    | `0x01` | `print` global | `print` |
+    | `0x02` | sandboxed `os` library | `os` |
+    | `0x04` | `server` alias of `redis` | `serverAlias` |
+    | `0x08` | reseed `math.random` before every script | `reseedRandom` |
+    | `0x10` | Redis 7 error model | `tableErrors` |
+    | `0x20` | `Invalid debug level.` wording (`redis-6.2`, `redis-7.0`, `redis-7.2`) | none |
+    | `0x40` | Valkey wording | none |
+    | `0x80` | `#!lua` shebang line | `shebang` |
+    | `0x100` | Valkey 9.0 shebang rules | none |
+    | `0x200` | `%.17g` number arguments | `numberArgFormat: "%.17g"` |
+    | `0x400` | shortest number arguments, integers too | `numberArgFormat: "shortest-no-int"` |
 
 ## Argument Encoding
 Arguments to `host_redis_call`, `host_redis_pcall`, and `eval_with_args` are encoded as:

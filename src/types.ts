@@ -492,7 +492,7 @@ export type LoadOptions = {
   /** Optional resource limits. */
   limits?: EngineLimits;
 
-  /** Optional host-injected `redis.*` props (constants and simple stubs). */
+  /** Optional members to add to the `redis` table: constants, stubs and host functions. */
   redisProps?: RedisProps;
 
   /**
