@@ -167,6 +167,21 @@ const malformedReplies: Array<[string, () => ReplyValue, RegExp]> = [
   ["{ map: 'x' }", () => ({ map: "x" }) as unknown as ReplyValue, /flatMap is not a function/],
   ["non-Buffer ok", () => ({ ok: 123 }) as unknown as ReplyValue, /status reply must be a Buffer/],
   ["nested non-Buffer err", () => [1, { err: {} }] as unknown as ReplyValue, /error reply must be a Buffer/],
+  ...[1.5, NaN, Infinity, 1e300, 2n ** 63n].map((value): [string, () => ReplyValue, RegExp] => [
+    `${value}${typeof value === "bigint" ? "n" : ""}`,
+    () => value,
+    /^number reply must be an integer in the signed 64-bit range; return any other number as a Buffer or \{ double \}$/,
+  ]),
+  [
+    "a Promise",
+    () => Promise.resolve(1) as unknown as ReplyValue,
+    /^reply must not be a Promise: host callbacks are synchronous$/,
+  ],
+  [
+    "a Promise in an array",
+    () => [Promise.resolve(1)] as unknown as ReplyValue,
+    /^reply must not be a Promise: host callbacks are synchronous$/,
+  ],
   [
     "a reply nested deeper than the JS stack",
     () => {

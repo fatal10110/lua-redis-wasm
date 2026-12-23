@@ -40,8 +40,36 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   to initialize Lua WASM engine`. Rebuild it from this release. The bundled files
   need no action.
 
+### Changed
+
+These inputs were accepted before and now throw when the engine is created:
+
+- **An unknown `profile`** (#107) makes `load()`, `LuaEngine.create` and
+  `LuaEngine.createStandalone` throw a `RangeError` that lists the valid ones.
+  Before, a typo such as `redis-7.1` turned every compat flag off, so the engine
+  behaved mostly like `redis-6.2`. An empty string or `null`, which selected the
+  default, is rejected too; leave `profile` out or `undefined` for that.
+- **A `compat` flag that is not a boolean** (#108) throws a `RangeError`. Before,
+  its truthiness counted, so `"false"` turned the flag on.
+- **A missing or incomplete `host`** (#112) makes `create()` throw a `TypeError`
+  that names the problem, e.g. `host.redisPcall must be a function, got
+  undefined`. `onSetResp` may be left out or `undefined`, but not `null`. Before,
+  the script that called the missing callback got a JavaScript error message.
+
 ### Fixed
 
+- **A `compat` key set to `undefined`** (#108) keeps the profile's value. Before,
+  it turned the flag off.
+- **`decodeReplyBuffer` throws `ERR reply decoding failed` for a truncated bulk,
+  status or error reply** (#110), as for the other types. Before, it returned the
+  shortened data.
+- **A host reply that is a number but no 64-bit integer** (#111), such as `1.5`,
+  `NaN` or `1e300`, fails with `number reply must be an integer in the signed 64-bit
+  range; return any other number as a Buffer or { double }`. Before, the script saw
+  the JavaScript engine's `BigInt` message. `encodeReply` throws the same message.
+- **A Promise returned by a host callback as the reply** (#112) fails with `reply
+  must not be a Promise: host callbacks are synchronous`. Before, the message was
+  `bulk reply must be a Buffer, Uint8Array, or string`.
 - **`redis.call()` and `redis.pcall()` without arguments** (#113) fail with the
   server's message, worded by the profile: `Please specify at least one argument
   for this redis lib call` (Redis 7.0+ and the default), `... for this call`

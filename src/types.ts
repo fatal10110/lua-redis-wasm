@@ -121,6 +121,14 @@ export type ReplyErrorMeta = {
  */
 export type ReplyError = { err: Buffer; code?: Buffer; meta?: ReplyErrorMeta };
 
+/**
+ * A Redis reply, as the host's callbacks return it and `eval` returns it.
+ *
+ * A `number` or `bigint` is an integer reply, so it must be an integer in the
+ * signed 64-bit range. Return any other number (`1.5`, `NaN`, `Infinity`, `1e300`)
+ * as a `Buffer` with its text, like Redis's `INCRBYFLOAT`, or as `{ double }`.
+ * Anything else is a malformed reply and fails the command.
+ */
 export type ReplyValue =
   | null
   | number
@@ -213,7 +221,9 @@ export type RedisLogHandler = (level: number, message: Buffer) => void;
  * Host interface that must be implemented to handle Redis commands.
  *
  * This interface defines the callbacks that the Lua runtime uses to
- * interact with the host environment. All three methods must be provided.
+ * interact with the host environment. All three methods must be provided:
+ * creating an engine with an incomplete host throws a `TypeError`. The callbacks
+ * are synchronous; a Promise is a malformed reply.
  *
  * @example
  * ```typescript
@@ -374,7 +384,7 @@ export type EngineLimits = {
  * valkey-9.0 differs from valkey-8.0 only in how it reads a `#!lua` shebang line.
  * Use {@link CompatOverrides} to tweak a single flag.
  * The profile also selects the version's `redis.log` error wording, which has
- * no override.
+ * no override. An unknown profile makes `load()` throw a `RangeError`.
  */
 export type CompatProfile =
   | "redis-6.2"
@@ -401,7 +411,9 @@ export type NumberArgFormat = "%.17g" | "shortest-no-int" | "shortest";
 /**
  * Fine-grained overrides for the compatibility profile, merged over the
  * selected {@link CompatProfile} (or the default). These are the Lua behaviors
- * that differ across Redis 6.2-8.x and Valkey.
+ * that differ across Redis 6.2-8.x and Valkey. A key that is `undefined` is not
+ * overridden; any other value of the wrong type makes `load()` throw a
+ * `RangeError`.
  */
 export type CompatOverrides = {
   /** Keep the Lua `print` global. Only Redis 6.2 did. Default: false. */
