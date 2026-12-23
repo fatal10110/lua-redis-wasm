@@ -3,7 +3,10 @@
  * script error flags, script flags, redisProps kinds and value types, and the
  * ABI version (#122). The definitions are read from the sources, by name
  * prefix, so a constant that exists on one side only fails as well as one whose
- * values differ. The error-code shape is a rule, not a constant, so its two
+ * values differ. The forms read are numeric macros and enum members in C, and
+ * top-level `const NAME = <number>;` declarations in TypeScript: write a shared
+ * constant in one of them, others (a TypeScript enum, a C `static const`) are
+ * not seen. The error-code shape is a rule, not a constant, so its two
  * implementations are compared by what they do.
  */
 import test from "node:test";
@@ -84,6 +87,7 @@ function cConstants(source: string, prefix: string): Constants {
   for (const [, body] of source.matchAll(/\benum\b[^{};]*\{([^}]*)\}/g)) {
     for (const member of body.split(",")) {
       const [name, value = ""] = member.split("=");
+      assert.match(name, /^\s*\w*\s*$/, "cannot read an enum member");
       if (name.trim().startsWith(prefix)) {
         addConstant(constants, name.trim(), value);
       }
@@ -95,7 +99,7 @@ function cConstants(source: string, prefix: string): Constants {
 /** The top-level numeric constants of a TypeScript source whose name has the prefix. */
 function tsConstants(source: string, prefix: string): Constants {
   const constants: Constants = new Map();
-  const declarations = new RegExp(`^(?:export )?const (${prefix}\\w*)(?:: [^=]+)? =([^;]*);`, "gm");
+  const declarations = new RegExp(`^(?:export\\s+)?const\\s+(${prefix}\\w*)\\s*(?::[^=]+)?=([^;]*);`, "gm");
   for (const [, name, value] of source.matchAll(declarations)) {
     if (!TS_ONLY.has(name)) {
       addConstant(constants, name, value);
@@ -117,6 +121,20 @@ function matchOne(source: string, pattern: RegExp): string {
   assert.equal(matches.length, 1, `expected one match of ${String(pattern)}`);
   return matches[0][1];
 }
+
+/**
+ * The entries of a table's text, as the groups of `entry`. Text that is no
+ * entry, separator or comment is an error: it would hide a new entry.
+ */
+function tableEntries(table: string, entry: RegExp): string[][] {
+  const text = stripCComments(table);
+  const rest = text.replace(entry, "").replace(/[\s,]+/g, " ").trim();
+  assert.equal(rest, "", "cannot read a table entry");
+  return [...text.matchAll(entry)].map(([, ...groups]) => groups);
+}
+
+const C_FLAG_ENTRY = /\{\s*"([^"]*)"\s*,\s*(\w+)\s*\}/g;
+const TS_FLAG_ENTRY = /\[\s*(\w+)\s*,\s*"([^"]*)"\s*\]/g;
 
 for (const prefix of SHARED_PREFIXES) {
   test(`shared constants: ${prefix}* is the same in C and TypeScript`, () => {
@@ -155,19 +173,48 @@ test("shared constants: a different value is a difference, an unreadable one an 
   assert.throws(() => cConstants("#define COMPAT_X (1u << 3)\n", "COMPAT_"), /COMPAT_X: cannot read/);
   assert.throws(() => cConstants("enum { REPLY_X };", "REPLY_"), /REPLY_X: cannot read/);
   assert.throws(() => tsConstants("const COMPAT_X = 1 << 3;", "COMPAT_"), /COMPAT_X: cannot read/);
+  assert.throws(() => cConstants("enum {\n#if 1\nREPLY_X = 1\n};", "REPLY_"), /cannot read an enum/);
+});
+
+test("shared constants: the spacing of a TypeScript declaration does not matter", () => {
+  for (const source of [
+    "const COMPAT_X=0x800;",
+    "export const COMPAT_X:number=0x800;",
+    "const  COMPAT_X : number  =  0x800 ;",
+    "const COMPAT_X =\n  0x800;",
+  ]) {
+    assert.deepEqual([...tsConstants(source, "COMPAT_")], [["COMPAT_X", 0x800]], source);
+  }
+});
+
+test("shared constants: a script flag entry that cannot be read is an error", () => {
+  assert.deepEqual(tableEntries('\n  [0x01, "a"], // one\n  [ 2,"b" ],', TS_FLAG_ENTRY), [
+    ["0x01", "a"],
+    ["2", "b"],
+  ]);
+  assert.deepEqual(tableEntries('{"a", FLAG_A}, { "b",FLAG_B },', C_FLAG_ENTRY), [
+    ["a", "FLAG_A"],
+    ["b", "FLAG_B"],
+  ]);
+  for (const entry of ['[1 << 5, "new"]', "[0x20, 'new']", "...MORE_FLAGS"]) {
+    assert.throws(() => tableEntries(`[0x01, "a"], ${entry},`, TS_FLAG_ENTRY), /cannot read a table/);
+  }
+  for (const entry of ['{"new", 1u << 5}', "{NEW_NAME, FLAG_NEW}"]) {
+    assert.throws(() => tableEntries(`{"a", FLAG_A}, ${entry},`, C_FLAG_ENTRY), /cannot read a table/);
+  }
 });
 
 test("shared constants: the script flags are the same in C and TypeScript", () => {
   const macros = cConstants(C_SOURCE, "SCRIPT_FLAG_");
   const cNames = matchOne(C_SOURCE, /\bflag_names\[\] = \{([\s\S]*?)\n\};/g);
-  const cTable = [...cNames.matchAll(/\{"([^"]*)", (\w+)\}/g)];
+  const cTable = tableEntries(cNames, C_FLAG_ENTRY);
   // Each macro has a name in C's table, so comparing the tables covers them all.
-  assert.deepEqual(cTable.map(([, , macro]) => macro).sort(), [...macros.keys()].sort());
+  assert.deepEqual(cTable.map(([, macro]) => macro).sort(), [...macros.keys()].sort());
 
   const tsNames = matchOne(TS_SOURCE, /^const SCRIPT_FLAGS\b[^=]*= \[([\s\S]*?)\n\];/gm);
   assert.deepEqual(
-    [...tsNames.matchAll(/\[(\w+), "([^"]*)"\]/g)].map(([, bit, name]) => [name, Number(bit)]),
-    cTable.map(([, name, macro]) => [name, macros.get(macro)]),
+    tableEntries(tsNames, TS_FLAG_ENTRY).map(([bit, name]) => [name, Number(bit)]),
+    cTable.map(([name, macro]) => [name, macros.get(macro)]),
   );
 });
 
