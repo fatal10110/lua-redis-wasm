@@ -160,6 +160,112 @@ for (const profile of ["redis-6.2", "redis-7.0", "redis-8.0", "valkey-9.0"] as c
 }
 
 // =============================================================================
+// RESP version at the start of an eval (#114)
+// =============================================================================
+
+/** A host that tracks the protocol with onSetResp and records each call. */
+function respHost(onSetResp?: (version: 2 | 3) => void) {
+  const seen: number[] = [];
+  return {
+    seen,
+    host: host({
+      redisCall: () => null,
+      onSetResp(version) {
+        seen.push(version);
+        onSetResp?.(version);
+      },
+    }),
+  };
+}
+
+// RESP2 converts a null reply to false, RESP3 to nil.
+const IS_RESP2 = "return redis.call('GET', 'k') == false";
+
+test("host boundary: onSetResp(2) is called when an eval starts after a script left RESP3", async () => {
+  const { seen, host } = respHost();
+  const engine = (await load()).create(host);
+
+  assert.equal(engine.eval(IS_RESP2), 1);
+  assert.deepEqual(seen, [], "a new engine is in RESP2 already");
+
+  engine.eval("redis.setresp(3)");
+  assert.deepEqual(seen, [3], "not when the script ends");
+  assert.equal(engine.eval(IS_RESP2), 1);
+  assert.deepEqual(seen, [3, 2]);
+  engine.eval(IS_RESP2);
+  assert.deepEqual(seen, [3, 2], "once");
+
+  engine.eval("redis.setresp(3) redis.setresp(2)");
+  engine.eval(IS_RESP2);
+  assert.deepEqual(seen, [3, 2, 3, 2], "not after a script that switched back");
+
+  engine.eval("redis.setresp(3) error('x')");
+  assert.deepEqual(engine.evalWithArgs(IS_RESP2, ["k"], []), 1);
+  assert.deepEqual(seen, [3, 2, 3, 2, 3, 2], "after a script that failed, and in evalWithArgs");
+});
+
+test("host boundary: onSetResp(2) comes before the script's own callbacks", async () => {
+  const calls: string[] = [];
+  const engine = (await load()).create(
+    host({
+      redisCall: () => (calls.push("call"), null),
+      onSetResp: (version) => void calls.push(`setresp ${version}`),
+    }),
+  );
+  engine.eval("redis.setresp(3)");
+  engine.eval("redis.call('GET', 'k') redis.setresp(3)");
+  assert.deepEqual(calls, ["setresp 3", "setresp 2", "call", "setresp 3"]);
+});
+
+test("host boundary: reset() and compile() leave the onSetResp(2) call to the next eval", async () => {
+  const { seen, host } = respHost();
+  const engine = (await load()).create(host);
+  engine.eval("redis.setresp(3)");
+  assert.equal(engine.compile("return 1"), null);
+  engine.reset();
+  assert.deepEqual(seen, [3]);
+  assert.equal(engine.eval(IS_RESP2), 1);
+  assert.deepEqual(seen, [3, 2]);
+});
+
+test("host boundary: an onSetResp that throws when an eval starts does not break the eval", async () => {
+  for (const message of ["setresp rejected", ""]) {
+    const { seen, host } = respHost((version) => {
+      if (version === 2) {
+        throw new Error(message);
+      }
+    });
+    const engine = (await load()).create(host);
+    for (let i = 1; i <= 3; i++) {
+      assert.equal(engine.eval("redis.setresp(3) return redis.call('GET', 'k') == nil"), true);
+      assert.equal(engine.eval(IS_RESP2), 1, "the script runs in RESP2");
+      assert.equal(engine.eval(IS_RESP2), 1);
+      assert.equal(seen.length, 2 * i, "the failed call is not repeated");
+    }
+    assertUsable(engine);
+  }
+});
+
+test("host boundary: the engine cannot be re-entered from the onSetResp(2) call of an eval start", async () => {
+  const seen: unknown[] = [];
+  const engine: LuaEngine = (await load()).create(
+    host({
+      onSetResp(version) {
+        if (version === 2) {
+          seen.push(engine.eval("return 1"));
+          engine.reset();
+        }
+      },
+    }),
+  );
+  engine.eval("redis.setresp(3)");
+  assert.equal(engine.eval("return 7"), 7);
+  assert.equal(seen.length, 1);
+  assertErr(seen[0] as ReplyValue, /nested eval is not supported/);
+  assertUsable(engine);
+});
+
+// =============================================================================
 // Malformed host replies
 // =============================================================================
 

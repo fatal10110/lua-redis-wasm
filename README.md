@@ -135,7 +135,7 @@ data. It has three required callbacks and one optional one:
 | `redisCall(args, ctx)` | `redis.call(...)` | Run the command and return a reply. Throw (or return `{ err }`) to fail it. |
 | `redisPcall(args, ctx)` | `redis.pcall(...)` | Same, but return `{ err: Buffer }` instead of throwing, as Redis does. |
 | `log(level, message)` | `redis.log(level, ...)` | Log the message. `level` is 0 (debug) to 3 (warning). |
-| `onSetResp(version)` | `redis.setresp(2 \| 3)` | Optional. Switch the reply shapes you return to RESP2 or RESP3. |
+| `onSetResp(version)` | `redis.setresp(2 \| 3)` | Optional. Switch the reply shapes you return to RESP2 or RESP3. Also called with `2` when a script starts after one that left RESP3. |
 
 Things to know:
 
@@ -150,7 +150,8 @@ Things to know:
   `ERR oops`). To choose the code, throw `new Error("WRONGTYPE ...")` or return
   `{ err: Buffer.from("WRONGTYPE ...") }`.
 - A callback that throws never breaks the engine. A `log` or `onSetResp` that
-  throws raises a Lua error in the script.
+  throws raises a Lua error in the script; only a throw from the `onSetResp(2)`
+  call before a script starts is ignored.
 - `ctx` describes the Lua line that made the call (`ctx.source`, `ctx.line`),
   for hosts that need Redis 6.2's `@user_script: <line>:` error prefix. Read
   `ctx.source` inside the callback, and pass `ctx` along when one handler calls

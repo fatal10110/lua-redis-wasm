@@ -80,6 +80,16 @@ These inputs were accepted before and now throw when the engine is created:
 - **Arguments of `redis.call` or `redis.pcall` that do not fit the heap** (#106)
   fail with `not enough memory`. Before, the error was `command-arg-type`, as if an
   argument were not a string or number.
+- **`redis.setresp` checks its arguments like the server** (#109). Any argument
+  count but one raises `redis.setresp() requires one argument.` (Redis profiles
+  and the default) or `server.setresp() requires one argument.` (Valkey profiles),
+  and a value that is not a number raises `RESP version must be 2 or 3.`. Before,
+  extra arguments were accepted, and the other calls failed with Lua's `bad
+  argument #1 to 'setresp'`.
+- **`onSetResp(2)` is called when a script starts after one that left RESP3**
+  (#114). Every script starts in RESP2, but the host was not told, so one that
+  follows `onSetResp` kept shaping replies for RESP3. A throw from this call is
+  ignored. See [docs/host-interface.md](docs/host-interface.md#onsetresp).
 - **`redis.sha1hex` frees the digest buffer when the script runs out of memory**
   (#115). Before, 40 bytes leaked each time.
 - **Number arguments with the `redis-6.2` and `redis-7.0` profiles** (#103) are

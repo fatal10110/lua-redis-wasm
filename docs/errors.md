@@ -214,9 +214,10 @@ CR/LF trimmed, as in Redis.
 
 With `profile: "redis-6.2"` errors are plain strings and a host error reaches
 the script verbatim; the `redis.log`, `redis.setresp` and `redis.sha1hex`
-argument errors carry no `ERR` code (`RESP version must be 2 or 3.`), and
-`redis.error_reply` returns its argument unchanged, as in Redis 6.2. The
-`compat.tableErrors` option overrides the profile.
+argument errors carry no `ERR` code (`RESP version must be 2 or 3.`,
+`redis.setresp() requires one argument.`), and `redis.error_reply` returns its
+argument unchanged, as in Redis 6.2. The `compat.tableErrors` option overrides
+the profile.
 
 The engine's own failures that a script can catch (`reached lua stack limit`
 for a host reply nested too deeply, `reply decoding failed`,
@@ -228,6 +229,9 @@ with the `ERR` code added when its message has none (`log sink down` →
 `ERR log sink down`, `WRONGTYPE x` kept), and with `redis-6.2` as the message
 itself. So is an error thrown or returned by a `redisProps` host function (see
 [host-interface.md](host-interface.md#host-functions-on-the-redis-table)).
+An exception from the `onSetResp(2)` call at the start of an eval is ignored:
+there is no script yet to raise it in (see
+[host-interface.md](host-interface.md#onsetresp)).
 The fuel-limit kill cannot be caught, and the `unknown error` fallback
 exists only for an uncaught error table (in the Redis 7 model); both reach the
 host as code `ERR` and their bare message.

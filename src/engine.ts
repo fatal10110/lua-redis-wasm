@@ -856,7 +856,8 @@ function writePropImport(
 /**
  * Completes a void host import (redis.log, redis.setresp): a zero PtrLen on
  * success; on failure `len != 0` with `ptr` holding the exception message (or 0
- * when it could not be allocated), which C raises as a Lua error (see abi.h).
+ * when it could not be allocated), which C raises as a Lua error (see abi.h),
+ * or ignores for the setresp(2) call at the start of an eval.
  */
 function writeStatusImport(
   exports: WasmExports,
@@ -1030,9 +1031,9 @@ const COMPAT_DEFAULT: Required<CompatOverrides> = COMPAT_PROFILES["valkey-8.0"];
 /**
  * Error wording that differs by version but is no behavior of its own, so it
  * follows the profile only (no override): `redis.log` says "Invalid debug
- * level." up to Redis 7.2, and Valkey names `server.log()` in its arity error
- * and says "Command arguments must be ..." for a bad `redis.call` /
- * `redis.pcall` argument. No profile keeps the historical Redis 7.4+ wording.
+ * level." up to Redis 7.2, and Valkey names `server.log()` and
+ * `server.setresp()` in their arity errors and says "Command arguments must be
+ * ..." for a bad `redis.call` / `redis.pcall` argument. No profile keeps the historical Redis 7.4+ wording.
  * Valkey 9.0's reading of a `#!lua` shebang line is profile-only too.
  * Only these bits are profile-only: the Redis 6.2 forms (e.g. the bad-argument
  * "@user_script: <line>: Lua redis() ..." text) follow `compat.tableErrors`,

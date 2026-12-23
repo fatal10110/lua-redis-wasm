@@ -115,6 +115,14 @@ delegating between handlers, pass `ctx` along (`this.redisCall(args, ctx)`).
   host mirror the protocol when choosing reply shapes for
   `redisCall`/`redisPcall`.
 - Fires after validation, so it only ever receives `2` or `3`.
+- Every script starts in RESP2, as in Redis. When a script leaves the engine in
+  RESP3 (also by failing), the host gets `onSetResp(2)` when the next `eval` or
+  `evalWithArgs` starts, before any other callback of that script. It is not
+  called at the end of the script that switched, nor before a script when the
+  engine is in RESP2 already. `reset()` and `compile()` do not call it either:
+  after a `reset()` the call still comes with the next eval.
+- A throw from this call at the start of an eval is ignored: there is no script
+  yet to raise it in. The script runs in RESP2, and the call is not repeated.
 
 ### Host callback failures
 A host callback never breaks the engine:
@@ -134,7 +142,8 @@ A host callback never breaks the engine:
   `ERR` added when the message has no code (`log sink down` →
   `ERR log sink down`, `ERR x` and `WRONGTYPE x` kept), so the host never gets
   `ERR ERR`; with `redis-6.2` as the message itself. A throwing `onSetResp`
-  also leaves the protocol unchanged.
+  also leaves the protocol unchanged. The exception is the `onSetResp(2)` call
+  at the start of an eval, whose throw is ignored (see [above](#onsetresp)).
 - A throw from a `redisProps` host function, or a malformed reply, is raised in
   the script the same way (see
   [below](#host-functions-on-the-redis-table)).

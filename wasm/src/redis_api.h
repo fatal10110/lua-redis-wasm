@@ -16,6 +16,8 @@
 
 void register_redis_api(lua_State *L);
 uint32_t redis_resp_version(void);
+/* Back to RESP2 for the next script; calls the host's host_redis_setresp(2) if
+ * the last one left RESP3. */
 void redis_reset_resp_version(void);
 
 /* Whether the Redis 7 error model is selected (COMPAT_TABLE_ERRORS, defined in
@@ -26,9 +28,10 @@ int compat_table_errors(void);
 
 /* Error wording of the selected profile (COMPAT_LOG_DEBUG_LEVEL /
  * COMPAT_VALKEY_WORDING, defined in runtime.c): Redis 6.2-7.2 say
- * "Invalid debug level." in redis.log; Valkey 8.0+ names "server.log()" in the
- * redis.log arity error and, with table errors, says "Command arguments must
- * be strings or integers" for a bad redis.call / redis.pcall argument.
+ * "Invalid debug level." in redis.log; Valkey 8.0+ names "server.log()" and
+ * "server.setresp()" in their arity errors and, with table errors, says
+ * "Command arguments must be strings or integers" for a bad redis.call /
+ * redis.pcall argument.
  * Snapshot by register_redis_api like compat_table_errors. */
 int compat_log_debug_level(void);
 int compat_valkey_wording(void);
