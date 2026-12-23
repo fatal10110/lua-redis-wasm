@@ -1565,26 +1565,8 @@ test("LuaWasmModule: throws on createStandalone after create", async () => {
 });
 
 // =============================================================================
-// Script error decoration + zero-arg delegation
+// Script error decoration
 // =============================================================================
-
-test("redis.call() with no args is delegated to the host", async () => {
-  await resolveWasmPath();
-  const module = await load();
-  let received: Buffer[] | undefined;
-  const engine = module.create(
-    createTestHost({
-      redisCall(args) {
-        received = args;
-        return { err: Buffer.from("ERR Please specify at least one argument"), code: Buffer.from("ERR") };
-      },
-    }),
-  );
-
-  const result = engine.eval("return redis.call()");
-  assert.deepEqual(received, []); // host saw the empty argument list, not a lib short-circuit
-  assert.ok(result && typeof result === "object" && "err" in result);
-});
 
 test("redis.call command error passes through with code and line/sha metadata", async () => {
   await resolveWasmPath();

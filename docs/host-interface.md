@@ -45,8 +45,10 @@ sets, big numbers, and verbatim strings. Push replies are not representable.
   message does not start with an uppercase error code, the generic `ERR` code
   is added (`throw new Error("oops")` → `ERR oops`, like Redis's
   `addReplyError`). A returned `{ err }` reply is passed on as is.
-- A zero-argument `redis.call()` / `redis.pcall()` is delegated to the host
-  with an empty `args` array; the host decides the error.
+- `args` is never empty. A `redis.call()` / `redis.pcall()` without arguments
+  does not reach the host: the engine raises (or, for `redis.pcall`, returns)
+  the server's `Please specify at least one argument ...` error, worded by the
+  profile (see [compat.md](compat.md)).
 
 Number arguments are formatted like Redis 7.2.5+ and Valkey (`luaArgsToRedisArgv`),
 not with Lua's lossy `%.14g`: integral values up to 2^62 in magnitude as plain
