@@ -20,16 +20,14 @@ import {
   type EmscriptenModuleFactory,
   type HostImport,
   type WasmExports,
-  type WasmSource
+  type WasmSource,
 } from "./loader-core.js";
 
 export { defaultModulePath, defaultWasmPath };
 export type { HostImport, WasmExports };
 
 /** Load the Emscripten glue factory as a co-located (or explicit URL) asset. */
-async function loadGlueFactory(
-  options: LoadOptions
-): Promise<EmscriptenModuleFactory> {
+async function loadGlueFactory(options: LoadOptions): Promise<EmscriptenModuleFactory> {
   if (options.modulePath) {
     // Explicit URL (e.g. a jsdelivr CDN URL). Fully dynamic so the bundler
     // doesn't try to resolve/emit it; @vite-ignore silences the warning.
@@ -38,7 +36,7 @@ async function loadGlueFactory(
   }
   // Bundled default: literal specifier so the bundler emits + resolves the glue
   // as a co-located asset.
-  // @ts-ignore - Emscripten glue has no type declarations; resolved by the bundler.
+  // @ts-expect-error - Emscripten glue has no type declarations; resolved by the bundler.
   const imported = await import("./redis_lua.mjs");
   return (imported.default ?? imported) as EmscriptenModuleFactory;
 }
@@ -59,11 +57,11 @@ function wasmSource(options: LoadOptions): WasmSource {
       const response = await fetch(wasmUrl);
       if (!response.ok) {
         throw new Error(
-          `Failed to fetch redis_lua.wasm: ${response.status} ${response.statusText}`
+          `Failed to fetch redis_lua.wasm: ${response.status} ${response.statusText}`,
         );
       }
       return new Uint8Array(await response.arrayBuffer());
-    }
+    },
   };
 }
 
@@ -78,7 +76,7 @@ function wasmSource(options: LoadOptions): WasmSource {
  */
 export async function loadModule(
   options: LoadOptions,
-  hostImports: Record<string, HostImport>
+  hostImports: Record<string, HostImport>,
 ): Promise<WasmExports> {
   const moduleFactory = await loadGlueFactory(options);
   const wasmModule = await compiledModule(wasmSource(options));

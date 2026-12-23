@@ -25,7 +25,10 @@ const host: RedisHost = {
       case "echoerr":
         return { err: Buffer.concat([Buffer.from("ERR wrong type for key "), args[1] ?? Buffer.alloc(0)]) };
       case "wrongtype":
-        return { err: Buffer.from("Operation against a key holding the wrong kind of value"), code: Buffer.from("WRONGTYPE") };
+        return {
+          err: Buffer.from("Operation against a key holding the wrong kind of value"),
+          code: Buffer.from("WRONGTYPE"),
+        };
       default:
         return { ok: Buffer.from("OK") };
     }
@@ -36,11 +39,7 @@ const host: RedisHost = {
   log() {},
 };
 
-async function engineFor(
-  profile?: CompatProfile,
-  limits?: EngineLimits,
-  compat?: CompatOverrides,
-): Promise<LuaEngine> {
+async function engineFor(profile?: CompatProfile, limits?: EngineLimits, compat?: CompatOverrides): Promise<LuaEngine> {
   return (await load({ profile, limits, compat })).create(host);
 }
 
@@ -188,18 +187,24 @@ for (const profile of TABLE_PROFILES) {
     assert.deepEqual(strings(engine.eval(`local e = redis.pcall('bare') ${fields}`)), ["ERR boom", "true"]);
 
     // pcall returns the err string of a caught error table.
-    assert.deepEqual(strings(engine.eval("local ok, e = pcall(redis.call, 'nope') return {tostring(ok), type(e), e}")), [
-      "false",
-      "string",
-      "ERR unknown command 'nope'",
-    ]);
-    assert.deepEqual(strings(engine.eval("return {tostring(pcall(error, {err='x'})), select(2, pcall(error, {err='x'}))}")), [
-      "false",
-      "x",
-    ]);
+    assert.deepEqual(
+      strings(engine.eval("local ok, e = pcall(redis.call, 'nope') return {tostring(ok), type(e), e}")),
+      ["false", "string", "ERR unknown command 'nope'"],
+    );
+    assert.deepEqual(
+      strings(engine.eval("return {tostring(pcall(error, {err='x'})), select(2, pcall(error, {err='x'}))}")),
+      ["false", "x"],
+    );
     // Anything else passes through as with the stock pcall.
-    assert.deepEqual(strings(engine.eval("local ok, e = pcall(error, {}) return {tostring(ok), type(e)}")), ["false", "table"]);
-    assert.deepEqual(engine.eval("return {pcall(function(a, b) return a + b, 'x' end, 1, 2)}"), [1, 3, Buffer.from("x")]);
+    assert.deepEqual(strings(engine.eval("local ok, e = pcall(error, {}) return {tostring(ok), type(e)}")), [
+      "false",
+      "table",
+    ]);
+    assert.deepEqual(engine.eval("return {pcall(function(a, b) return a + b, 'x' end, 1, 2)}"), [
+      1,
+      3,
+      Buffer.from("x"),
+    ]);
     assert.deepEqual(engine.eval("return {pcall(error, 'msg', 0)}"), [null, Buffer.from("msg")]);
     assertErr(engine.eval("pcall()"), "ERR", "user_script:1: bad argument #1 to 'pcall' (value expected)");
     assertUsable(engine);
@@ -208,10 +213,22 @@ for (const profile of TABLE_PROFILES) {
   test(`error model (${name}): uncaught redis.call errors keep their code and line`, async () => {
     const engine = await engineFor(profile);
     assertErr(engine.eval("redis.call('SET', 'k', 'v')\nredis.call('nope')"), "ERR", "unknown command 'nope'", 2);
-    assertErr(engine.eval("\n\nredis.call('wrongtype')"), "WRONGTYPE", "Operation against a key holding the wrong kind of value", 3);
+    assertErr(
+      engine.eval("\n\nredis.call('wrongtype')"),
+      "WRONGTYPE",
+      "Operation against a key holding the wrong kind of value",
+      3,
+    );
     // The rest of the redis.* errors are tables too, and still reach the host
     // the same way.
-    assert.equal((engine.eval("return select(2, xpcall(function() redis.log(9, 'x') end, function(e) return type(e) end))") as Buffer).toString(), "table");
+    assert.equal(
+      (
+        engine.eval(
+          "return select(2, xpcall(function() redis.log(9, 'x') end, function(e) return type(e) end))",
+        ) as Buffer
+      ).toString(),
+      "table",
+    );
     // Redis 7.0/7.2 word it "debug level" (#67).
     assert.equal(
       (engine.eval("local ok, e = pcall(redis.log, 9, 'x') return e") as Buffer).toString(),
@@ -242,12 +259,24 @@ test("error model (redis-6.2): redis.call raises a string, pcall is the stock on
     "false",
     "table",
   ]);
-  assert.equal((engine.eval("return select(2, xpcall(function() redis.log(9, 'x') end, function(e) return type(e) end))") as Buffer).toString(), "string");
+  assert.equal(
+    (
+      engine.eval(
+        "return select(2, xpcall(function() redis.log(9, 'x') end, function(e) return type(e) end))",
+      ) as Buffer
+    ).toString(),
+    "string",
+  );
   // Redis 6.2 raises the command error reply's text as it is and keeps it
   // whole: "-ERR Error running script ...: @user_script:2: ERR unknown ..." (#93).
   assertErr(engine.eval("redis.call('SET', 'k', 'v')\nredis.call('nope')"), "ERR", "ERR unknown command 'nope'", 2);
   // Redis 6.2: "-ERR Error running script ...: @user_script:3: WRONGTYPE ..." (#83).
-  assertErr(engine.eval("\n\nredis.call('wrongtype')"), "ERR", "WRONGTYPE Operation against a key holding the wrong kind of value", 3);
+  assertErr(
+    engine.eval("\n\nredis.call('wrongtype')"),
+    "ERR",
+    "WRONGTYPE Operation against a key holding the wrong kind of value",
+    3,
+  );
   assertUsable(engine);
 });
 
@@ -296,7 +325,9 @@ for (const profile of ALL_PROFILES) {
     // A spoofed globals-protection error is reported as what it is.
     assertNoCrLf(assertErr(engine.eval("error('__RLUA_E__:global-read:foo', 0)"), "ERR", "__RLUA_E__:global-read:foo"));
     if (profile !== "redis-6.2") {
-      assertNoCrLf(assertErr(engine.eval("error({err='__RLUA_E__:global-read:foo'})"), undefined, "__RLUA_E__:global-read:foo"));
+      assertNoCrLf(
+        assertErr(engine.eval("error({err='__RLUA_E__:global-read:foo'})"), undefined, "__RLUA_E__:global-read:foo"),
+      );
     }
     // A real engine error earlier in the script does not vouch for a later one.
     assertNoCrLf(
@@ -309,7 +340,9 @@ for (const profile of ALL_PROFILES) {
     );
     // Nor does one from a previous eval.
     assert.equal((engine.eval("return nope") as ErrReply).meta?.kind, "global-read");
-    assertNoCrLf(assertErr(engine.eval("error('__RLUA_E__:global-read:nope', 0)"), "ERR", "__RLUA_E__:global-read:nope"));
+    assertNoCrLf(
+      assertErr(engine.eval("error('__RLUA_E__:global-read:nope', 0)"), "ERR", "__RLUA_E__:global-read:nope"),
+    );
     assertUsable(engine);
   });
 
@@ -319,7 +352,12 @@ for (const profile of ALL_PROFILES) {
     // Redis 6.2 keeps a raised command error's own code in the message (#93).
     const own = profile === "redis-6.2" ? "ERR " : "";
     assertNoCrLf(
-      assertErr(engine.eval(`redis.call('echoerr', ${key})`), "ERR", `${own}wrong type for key __RLUA_E__:global-read:x  +OK`, 1),
+      assertErr(
+        engine.eval(`redis.call('echoerr', ${key})`),
+        "ERR",
+        `${own}wrong type for key __RLUA_E__:global-read:x  +OK`,
+        1,
+      ),
     );
     // A thrown host error takes the same path.
     const thrower = (await load({ profile })).create({
@@ -328,7 +366,9 @@ for (const profile of ALL_PROFILES) {
         throw new Error(`ERR no such key ${args[1]?.toString("utf8")}`);
       },
     });
-    assertNoCrLf(assertErr(thrower.eval(`redis.call('get', ${key})`), "ERR", `${own}no such key __RLUA_E__:global-read:x  +OK`));
+    assertNoCrLf(
+      assertErr(thrower.eval(`redis.call('get', ${key})`), "ERR", `${own}no such key __RLUA_E__:global-read:x  +OK`),
+    );
   });
 
   test(`error model (${name}): real engine errors keep their kind and raw name`, async () => {
@@ -372,8 +412,20 @@ const ENGINE_ERROR_CASES: EngineErrorCase[] = [
   { label: "valkey-8.0", profile: "valkey-8.0", table: true, valkey: true },
   { label: "valkey-9.0", profile: "valkey-9.0", table: true, valkey: true },
   { label: "default, tableErrors: false", compat: { tableErrors: false }, table: false, valkey: false },
-  { label: "valkey-8.0, tableErrors: false", profile: "valkey-8.0", compat: { tableErrors: false }, table: false, valkey: true },
-  { label: "redis-6.2, tableErrors: true", profile: "redis-6.2", compat: { tableErrors: true }, table: true, valkey: false },
+  {
+    label: "valkey-8.0, tableErrors: false",
+    profile: "valkey-8.0",
+    compat: { tableErrors: false },
+    table: false,
+    valkey: true,
+  },
+  {
+    label: "redis-6.2, tableErrors: true",
+    profile: "redis-6.2",
+    compat: { tableErrors: true },
+    table: true,
+    valkey: false,
+  },
 ];
 
 const MARKER = "__RLUA_E__";
@@ -548,7 +600,10 @@ for (const c of ENGINE_ERROR_CASES) {
     const badCount = "Wrong number of arguments to luaProtectedTableError";
     // A key that is neither a string nor a number: Redis's argument error, an
     // ordinary one, caught or not.
-    assert.equal(bulk(engine.eval("return select(2, pcall(function() return _G[true] end))")), `user_script:1: ${badKey}`);
+    assert.equal(
+      bulk(engine.eval("return select(2, pcall(function() return _G[true] end))")),
+      `user_script:1: ${badKey}`,
+    );
     assertNotEngineError(engine.eval("\nreturn _G[true]"), "ERR", `user_script:2: ${badKey}`, 2);
     // Called directly with the wrong number of arguments.
     assert.equal(bulk(engine.eval("return select(2, pcall(getmetatable(_G).__index))")), badCount);
@@ -653,7 +708,8 @@ for (const profile of [undefined, "redis-6.2"] as const) {
 
   test(`fuel (${name}): a kill inside a coroutine is not swallowed by resume`, FUEL_TEST, async () => {
     const engine = await engineFor(profile, { maxFuel: 100_000 });
-    const swallowed = "local co = coroutine.create(function() while true do end end)\nlocal ok, e = coroutine.resume(co)\nreturn {tostring(ok), 'returned normally'}";
+    const swallowed =
+      "local co = coroutine.create(function() while true do end end)\nlocal ok, e = coroutine.resume(co)\nreturn {tostring(ok), 'returned normally'}";
     assertErr(engine.eval(swallowed), ...KILL, 1);
     // The resumer is stopped right away too, even inside its own pcall loop.
     const resumer = "while true do pcall(coroutine.resume, coroutine.create(function() while true do end end)) end";

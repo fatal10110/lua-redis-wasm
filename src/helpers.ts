@@ -119,9 +119,17 @@ export function writePtrLen(heap: Uint8Array, retPtr: number, ptrLen: PtrLen): v
  */
 export function readPtrLen(heap: Uint8Array, base: number): PtrLen {
   const ptr =
-    (heap[base] | (heap[base + 1] << 8) | (heap[base + 2] << 16) | (heap[base + 3] << 24)) >>> 0;
+    (heap[base] |
+      (heap[base + 1] << 8) |
+      (heap[base + 2] << 16) |
+      (heap[base + 3] << 24)) >>>
+    0;
   const len =
-    (heap[base + 4] | (heap[base + 5] << 8) | (heap[base + 6] << 16) | (heap[base + 7] << 24)) >>> 0;
+    (heap[base + 4] |
+      (heap[base + 5] << 8) |
+      (heap[base + 6] << 16) |
+      (heap[base + 7] << 24)) >>>
+    0;
   return { ptr, len };
 }
 

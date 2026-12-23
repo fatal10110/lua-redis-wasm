@@ -63,21 +63,7 @@ for (const profile of PROFILES) {
   test(`redis.setresp (${name}): any other value is not a RESP version`, async () => {
     const seen: number[] = [];
     const engine = await engineWith(seen, profile);
-    for (const arg of [
-      "nil",
-      "true",
-      "{}",
-      "'abc'",
-      "''",
-      "1.9",
-      "4",
-      "-2",
-      "0/0",
-      "1/0",
-      "-1/0",
-      "1e300",
-      "2^32+3",
-    ]) {
+    for (const arg of ["nil", "true", "{}", "'abc'", "''", "1.9", "4", "-2", "0/0", "1/0", "-1/0", "1e300", "2^32+3"]) {
       assert.equal(setresp(engine, `, ${arg}`), versionError, arg);
     }
     assert.deepEqual(seen, []);

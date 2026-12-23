@@ -57,7 +57,10 @@ test("vm robustness: ARGV that exhausts the heap while being set replies with an
   // 40 MB fits the 64 MB heap as the encoded argument buffer, but copying it
   // into Lua strings does not.
   for (let round = 0; round < 2; round++) {
-    const reply = assertErr(engine.evalWithArgs("return #ARGV", [], megabyteArgs(40)), "not enough memory to set KEYS/ARGV");
+    const reply = assertErr(
+      engine.evalWithArgs("return #ARGV", [], megabyteArgs(40)),
+      "not enough memory to set KEYS/ARGV",
+    );
     assert.equal(String(reply.code), "ERR");
     assertUsable(engine);
   }
@@ -131,7 +134,14 @@ test("vm robustness: an eval from inside a host callback is refused", async () =
 // redis 7.0 / 7.4 / 8.0 and valkey 8.0 / 9.0 process returns 396465, then
 // 840486, for math.random(1,1000000) and keeps one sequence across scripts;
 // redis 6.2 reseeds with 0 before every script, so it returns 170829 each time.
-const PERSISTENT_PROFILES: CompatProfile[] = ["redis-7.0", "redis-7.2", "redis-7.4", "redis-8.0", "valkey-8.0", "valkey-9.0"];
+const PERSISTENT_PROFILES: CompatProfile[] = [
+  "redis-7.0",
+  "redis-7.2",
+  "redis-7.4",
+  "redis-8.0",
+  "valkey-8.0",
+  "valkey-9.0",
+];
 
 for (const profile of [undefined, ...PERSISTENT_PROFILES]) {
   test(`math.random: ${profile ?? "default"} profile continues one Redis sequence across scripts`, async () => {
@@ -148,10 +158,11 @@ test("math.random: redis-6.2 profile reseeds with 0 before every script", async 
   assert.equal(engine.eval("return math.random(1,1000000)"), 170829);
   assert.equal(engine.evalWithArgs("return math.random(1,1000000)", ["k"], ["a"]), 170829);
   assert.deepEqual(engine.eval("return tostring(math.random())"), Buffer.from("0.17082803611217"));
-  assert.deepEqual(
-    engine.eval("return {tostring(math.random()), tostring(math.random()), math.random(10)}"),
-    [Buffer.from("0.17082803611217"), Buffer.from("0.74990198051087"), 1],
-  );
+  assert.deepEqual(engine.eval("return {tostring(math.random()), tostring(math.random()), math.random(10)}"), [
+    Buffer.from("0.17082803611217"),
+    Buffer.from("0.74990198051087"),
+    1,
+  ]);
 });
 
 test("math.random: reseedRandom override applies to any profile", async () => {
@@ -190,7 +201,9 @@ test("math.random: argument handling matches Redis", async () => {
   assert.deepEqual(errorOf("math.random, 3, 1"), Buffer.from("bad argument #2 to '?' (interval is empty)"));
   assert.deepEqual(errorOf("math.random, 0"), Buffer.from("bad argument #1 to '?' (interval is empty)"));
   assert.deepEqual(errorOf("math.randomseed"), Buffer.from("bad argument #1 to '?' (number expected, got no value)"));
-  const inRange = engine.eval("local r = math.random(-3, 3) return (r >= -3 and r <= 3 and r == math.floor(r)) and 1 or 0");
+  const inRange = engine.eval(
+    "local r = math.random(-3, 3) return (r >= -3 and r <= 3 and r == math.floor(r)) and 1 or 0",
+  );
   assert.equal(inRange, 1);
 });
 

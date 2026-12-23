@@ -30,18 +30,16 @@ if (missing && process.env.CI) {
 test(
   "browser bundle imports without a global Buffer and runs once one is installed",
   {
-    skip:
-      missing &&
-      "dist/index.browser.mjs not built: run `npm run build:ts` (and again after changing src/)"
+    skip: missing && "dist/index.browser.mjs not built: run `npm run build:ts` (and again after changing src/)",
   },
   async () => {
     const wasmPath = firstExisting([
       path.resolve(process.cwd(), "dist/redis_lua.wasm"),
-      path.resolve(process.cwd(), "wasm/build/redis_lua.wasm")
+      path.resolve(process.cwd(), "wasm/build/redis_lua.wasm"),
     ]);
     const gluePath = firstExisting([
       path.resolve(process.cwd(), "dist/redis_lua.mjs"),
-      path.resolve(process.cwd(), "wasm/build/redis_lua.mjs")
+      path.resolve(process.cwd(), "wasm/build/redis_lua.mjs"),
     ]);
 
     // A fresh process, so removing globals does not affect the test runner.
@@ -82,14 +80,10 @@ test(
       }));
     `;
 
-    const { stdout } = await run(
-      process.execPath,
-      ["--input-type=module", "-e", child],
-      { timeout: 30_000 }
-    );
+    const { stdout } = await run(process.execPath, ["--input-type=module", "-e", child], { timeout: 30_000 });
     assert.deepEqual(JSON.parse(stdout), {
       reply: ["got:k", "a\x00b"],
-      error: { err: "ERR boom", code: "ERR" }
+      error: { err: "ERR boom", code: "ERR" },
     });
-  }
+  },
 );

@@ -19,7 +19,7 @@ export type {
   CompatProfile,
   CompatOverrides,
   NumberArgFormat,
-  ScriptFlag
+  ScriptFlag,
 } from "./types.js";
 import { encodeReplyValue, decodeReply, encodeArgArray } from "./codec.js";
 import type { ReplyValue as ReplyValueType } from "./types.js";

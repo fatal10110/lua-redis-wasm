@@ -204,7 +204,8 @@ test("maxFuel: each loop of the matcher is charged for its length", FUEL_TIMEOUT
     "set per character": "return string.find(string.rep('a', 20), '^[' .. string.rep('b', 1e6) .. 'a]*$')",
     "set without a character": "local p = '^[' .. string.rep('b', 1e6) .. ']'\nfor i = 1, 20 do string.find('', p) end",
     "frontier set": "return string.find(string.rep('a', 20), '%f[' .. string.rep('b', 1e6) .. ']')",
-    "back-reference": "local s = '(' .. string.rep('a', 5e5) .. ')'\nreturn string.find(string.rep(s, 12), '^(%b())' .. string.rep('%1', 11))",
+    "back-reference":
+      "local s = '(' .. string.rep('a', 5e5) .. ')'\nreturn string.find(string.rep(s, 12), '^(%b())' .. string.rep('%1', 11))",
     "replacement string": "return string.gsub(string.rep('a', 1000), '(b*)', string.rep('%1', 1000))",
     // Many short items, which the matcher passes over without calling itself.
     "back-references to an empty capture": "return string.find('x', '^(b*)' .. string.rep('%1', 1.1e6))",

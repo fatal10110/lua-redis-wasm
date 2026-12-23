@@ -219,9 +219,7 @@ export class LuaEngine {
    * engine.eval("return math.sqrt(16)");  // 4
    * ```
    */
-  static async createStandalone(
-    options: StandaloneOptions = {},
-  ): Promise<LuaEngine> {
+  static async createStandalone(options: StandaloneOptions = {}): Promise<LuaEngine> {
     const module = await load(options);
     return module.createStandalone();
   }
@@ -918,9 +916,7 @@ export class LuaWasmModule {
     }
 
     if (exports._set_compat) {
-      exports._set_compat(
-        resolveCompatFlags(this.options.profile, this.options.compat),
-      );
+      exports._set_compat(resolveCompatFlags(this.options.profile, this.options.compat));
     }
 
     const initResult = exports._init();
@@ -960,10 +956,7 @@ export class LuaWasmModule {
 
   private wireStandaloneCallbacks(handlers: MutableHandlers): void {
     const notSupported = (action: string): ReplyValue => ({
-      err: Buffer.from(
-        `ERR ${action} is not available in standalone mode`,
-        "utf8",
-      ),
+      err: Buffer.from(`ERR ${action} is not available in standalone mode`, "utf8"),
     });
 
     handlers.log = (): void => {};

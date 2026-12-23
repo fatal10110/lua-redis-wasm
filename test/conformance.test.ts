@@ -21,7 +21,7 @@ import { load } from "../src/index.js";
 async function resolveWasmPath(): Promise<string> {
   const candidates = [
     path.resolve(process.cwd(), "dist/redis_lua.wasm"),
-    path.resolve(process.cwd(), "wasm/build/redis_lua.wasm")
+    path.resolve(process.cwd(), "wasm/build/redis_lua.wasm"),
   ];
   for (const candidate of candidates) {
     try {
@@ -43,7 +43,7 @@ function createConformanceHost() {
     redisPcall() {
       return { err: Buffer.from("ERR redis.pcall not available in conformance tests") };
     },
-    log() {}
+    log() {},
   };
 }
 
@@ -378,7 +378,7 @@ test("conformance: cjson - decode and access", async () => {
   const module = await load();
   const engine = module.create(createConformanceHost());
 
-  const result = engine.eval('local t = cjson.decode(\'{"x":10}\'); return t.x');
+  const result = engine.eval("local t = cjson.decode('{\"x\":10}'); return t.x");
   assert.equal(result, 10);
 });
 

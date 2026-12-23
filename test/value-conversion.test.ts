@@ -17,8 +17,8 @@ async function createEngine(host?: RedisHost) {
     host ?? {
       redisCall: () => null,
       redisPcall: () => null,
-      log() {}
-    }
+      log() {},
+    },
   );
 }
 
@@ -43,10 +43,11 @@ test("return: unsupported array elements become nil in place", async () => {
   assert.deepEqual(engine.eval("return {1, function() end, 3}"), [1, null, 3]);
   assert.deepEqual(engine.eval("return {1, cjson.null, 3}"), [1, null, 3]);
   assert.deepEqual(engine.eval("return {function() end}"), [null]);
-  assert.deepEqual(
-    engine.eval("return {1, {2, coroutine.create(function() end)}, 'x'}"),
-    [1, [2, null], Buffer.from("x")]
-  );
+  assert.deepEqual(engine.eval("return {1, {2, coroutine.create(function() end)}, 'x'}"), [
+    1,
+    [2, null],
+    Buffer.from("x"),
+  ]);
   // A real nil still ends the array, like Redis (it stops at the first nil).
   assert.deepEqual(engine.eval("return {1, function() end, nil, 4}"), [1, null]);
 });
@@ -55,7 +56,7 @@ test("return: unsupported values inside {map=} and {set=} become nil", async () 
   const engine = await createEngine();
   const expected: Record<string, ReplyValue> = {
     map: { map: [[Buffer.from("a"), null]] },
-    set: { set: [null] }
+    set: { set: [null] },
   };
   for (const prefix of ["", "redis.setresp(3) "]) {
     assert.deepEqual(engine.eval(`${prefix}return {map={a=function() end}}`), expected.map, prefix);
@@ -63,7 +64,7 @@ test("return: unsupported values inside {map=} and {set=} become nil", async () 
     assert.deepEqual(
       engine.eval(`${prefix}return {map={a={1, cjson.null}}}`),
       { map: [[Buffer.from("a"), [1, null]]] },
-      prefix
+      prefix,
     );
   }
 });
@@ -94,7 +95,7 @@ function capturingEngine() {
   };
   return createEngine({ redisCall: handler, redisPcall: handler, log() {} }).then((engine) => ({
     engine,
-    calls
+    calls,
   }));
 }
 
@@ -125,7 +126,7 @@ const NUMBER_ARGS: [lua: string, expected: string][] = [
   ["2^62+1024", "4611686018427389000"],
   ["-2^62-1024", "-4611686018427389000"],
   ["2^63", "9223372036854776000"],
-  ["1e21", "1e+21"]
+  ["1e21", "1e+21"],
 ];
 
 for (const fn of ["call", "pcall"]) {
@@ -157,7 +158,7 @@ test("redis.call: string arguments are passed through, numbers in every position
   assert.deepEqual(calls, [
     ["HINCRBY", "h", "f", "1000000000000000"],
     ["SET", "1e15", "0.30", "7"],
-    ["1000000000000000", "2.5"]
+    ["1000000000000000", "2.5"],
   ]);
 });
 

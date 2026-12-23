@@ -33,9 +33,8 @@ function readSources(dirs: string[], extensions: string[]): string {
 
 /** Removes C comments; a comment marker inside a literal is left alone. */
 function stripCComments(source: string): string {
-  return source.replace(
-    /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
-    (token) => (token.startsWith("/") ? " " : token),
+  return source.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (token) =>
+    token.startsWith("/") ? " " : token,
   );
 }
 
@@ -54,12 +53,7 @@ const SHARED_PREFIXES = [
 ];
 
 /** TypeScript constants with a shared prefix that are tables, not wire values. */
-const TS_ONLY = new Set([
-  "COMPAT_PROFILES",
-  "COMPAT_DEFAULT",
-  "COMPAT_PROFILE_WORDING",
-  "COMPAT_BOOLEAN_KEYS",
-]);
+const TS_ONLY = new Set(["COMPAT_PROFILES", "COMPAT_DEFAULT", "COMPAT_PROFILE_WORDING", "COMPAT_BOOLEAN_KEYS"]);
 
 /**
  * Adds a constant. A value that is no plain number is an error, not a constant
@@ -128,7 +122,10 @@ function matchOne(source: string, pattern: RegExp): string {
  */
 function tableEntries(table: string, entry: RegExp): string[][] {
   const text = stripCComments(table);
-  const rest = text.replace(entry, "").replace(/[\s,]+/g, " ").trim();
+  const rest = text
+    .replace(entry, "")
+    .replace(/[\s,]+/g, " ")
+    .trim();
   assert.equal(rest, "", "cannot read a table entry");
   return [...text.matchAll(entry)].map(([, ...groups]) => groups);
 }
@@ -149,27 +146,22 @@ for (const prefix of SHARED_PREFIXES) {
     const ts = tsConstants(TS_SOURCE, prefix);
     // Each side is compared with itself plus one constant.
     const added = `${prefix}ADDED`;
-    assert.deepEqual(
-      differences(cConstants(`${C_SOURCE}\n#define ${added} 0x7fu\n`, prefix), c),
-      [`${added}: C 127, TypeScript has none`],
-    );
-    assert.deepEqual(
-      differences(cConstants(`${C_SOURCE}\nenum { ${added} = 0x7f };\n`, prefix), c),
-      [`${added}: C 127, TypeScript has none`],
-    );
-    assert.deepEqual(
-      differences(ts, tsConstants(`${TS_SOURCE}\nconst ${added} = 0x7f;\n`, prefix)),
-      [`${added}: C has none, TypeScript 127`],
-    );
+    assert.deepEqual(differences(cConstants(`${C_SOURCE}\n#define ${added} 0x7fu\n`, prefix), c), [
+      `${added}: C 127, TypeScript has none`,
+    ]);
+    assert.deepEqual(differences(cConstants(`${C_SOURCE}\nenum { ${added} = 0x7f };\n`, prefix), c), [
+      `${added}: C 127, TypeScript has none`,
+    ]);
+    assert.deepEqual(differences(ts, tsConstants(`${TS_SOURCE}\nconst ${added} = 0x7f;\n`, prefix)), [
+      `${added}: C has none, TypeScript 127`,
+    ]);
   });
 }
 
 test("shared constants: a different value is a difference, an unreadable one an error", () => {
   const c = cConstants("#define COMPAT_X 0x1u\n", "COMPAT_");
   assert.deepEqual(differences(c, tsConstants("const COMPAT_X = 0x1;", "COMPAT_")), []);
-  assert.deepEqual(differences(c, tsConstants("const COMPAT_X = 0x2;", "COMPAT_")), [
-    "COMPAT_X: C 1, TypeScript 2",
-  ]);
+  assert.deepEqual(differences(c, tsConstants("const COMPAT_X = 0x2;", "COMPAT_")), ["COMPAT_X: C 1, TypeScript 2"]);
   assert.throws(() => cConstants("#define COMPAT_X (1u << 3)\n", "COMPAT_"), /COMPAT_X: cannot read/);
   assert.throws(() => cConstants("enum { REPLY_X };", "REPLY_"), /REPLY_X: cannot read/);
   assert.throws(() => tsConstants("const COMPAT_X = 1 << 3;", "COMPAT_"), /COMPAT_X: cannot read/);

@@ -110,12 +110,9 @@ test("number arguments: the format leaves strings, tostring and the value alone"
 
 test("number arguments: an unknown format is rejected", async () => {
   for (const value of ["%.14g", "", "toString", null, 17]) {
-    await assert.rejects(
-      load({ compat: { numberArgFormat: value as NumberArgFormat } }),
-      {
-        name: "RangeError",
-        message: `compat.numberArgFormat must be one of "%.17g", "shortest-no-int", "shortest", got ${String(value)}`,
-      },
-    );
+    await assert.rejects(load({ compat: { numberArgFormat: value as NumberArgFormat } }), {
+      name: "RangeError",
+      message: `compat.numberArgFormat must be one of "%.17g", "shortest-no-int", "shortest", got ${String(value)}`,
+    });
   }
 });

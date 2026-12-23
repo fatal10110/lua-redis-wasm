@@ -1,0 +1,7 @@
+# Prettier formats the TypeScript, JavaScript and JSON of this package only.
+vendor/
+wasm/
+dist/
+package-lock.json
+*.md
+*.yml

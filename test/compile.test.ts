@@ -156,7 +156,10 @@ test("compile(): the script does not run and the Lua VM is left as it was", asyn
   const after = engine.eval(LUA_KB) as number;
   assert.ok(after - before < 8, `Lua memory grew by ${after - before} KB over 1000 compiles`);
   assert.equal(engine.eval("return 7"), 7);
-  assert.deepEqual(engine.evalWithArgs("return {KEYS[1], ARGV[1]}", ["k"], ["a"]), [Buffer.from("k"), Buffer.from("a")]);
+  assert.deepEqual(engine.evalWithArgs("return {KEYS[1], ARGV[1]}", ["k"], ["a"]), [
+    Buffer.from("k"),
+    Buffer.from("a"),
+  ]);
 });
 
 test("compile(): a following eval does not parse the script again", async () => {
@@ -180,8 +183,7 @@ test("compile(): a following eval does not parse the script again", async () => 
 
 test("compile(): refused while a script runs, like eval", async () => {
   const nested: ReplyValue[] = [];
-  let engine!: LuaEngine;
-  engine = await LuaEngine.create({
+  const engine: LuaEngine = await LuaEngine.create({
     host: host({
       redisCall: () => {
         nested.push(engine.compile("return 1"), engine.compile(SYNTAX));

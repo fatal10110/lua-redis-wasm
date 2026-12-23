@@ -74,9 +74,17 @@ const INVALID: Array<[Script, string | Buffer, (string | null)?]> = [
     "Could not find scripting engine 'lua\vflags=no-writes'",
   ],
   // Valkey 9.0 checks the options before the engine.
-  ["#!python flags=bad\nreturn 1", "Unexpected engine in script shebang: #!python", "Unexpected flag in script shebang: bad"],
+  [
+    "#!python flags=bad\nreturn 1",
+    "Unexpected engine in script shebang: #!python",
+    "Unexpected flag in script shebang: bad",
+  ],
   // ... and lets text follow a closing quote.
-  ['#!lua "flags=no-writes"x\nreturn 1', "Invalid engine in script shebang", "Unexpected flag in script shebang: no-writesx"],
+  [
+    '#!lua "flags=no-writes"x\nreturn 1',
+    "Invalid engine in script shebang",
+    "Unexpected flag in script shebang: no-writesx",
+  ],
   ['#!lua "flags="no-writes\nreturn 1', "Invalid engine in script shebang", null],
   ["#!lua flags=no-writes,bad\nreturn 1", "Unexpected flag in script shebang: bad"],
   ["#!lua flags=NO-WRITES\nreturn 1", "Unexpected flag in script shebang: NO-WRITES"],
@@ -165,7 +173,12 @@ for (const profile of SHEBANG_PROFILES) {
 
   test(`shebang (${name}): only the first line, from the first byte, is a shebang`, async () => {
     const engine = await engineFor(profile);
-    for (const [script, line] of [["#!lua\n#!lua\nreturn 1", 2], [" #!lua\nreturn 1", 1], ["#\nreturn 1", 1], ["#", 1]] as const) {
+    for (const [script, line] of [
+      ["#!lua\n#!lua\nreturn 1", 2],
+      [" #!lua\nreturn 1", 1],
+      ["#\nreturn 1", 1],
+      ["#", 1],
+    ] as const) {
       const reply = asError(engine.eval(script));
       assert.equal(reply.err.toString(), `user_script:${line}: unexpected symbol near '#'`, label(script));
       assert.equal(reply.meta?.kind, "compile");

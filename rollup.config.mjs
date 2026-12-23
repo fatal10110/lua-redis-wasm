@@ -50,9 +50,7 @@ export default [
     external: assetExternal,
     plugins: [
       alias({
-        entries: [
-          { find: "./loader.js", replacement: abs("./src/loader.browser.ts") },
-        ],
+        entries: [{ find: "./loader.js", replacement: abs("./src/loader.browser.ts") }],
       }),
       resolve({ browser: true }),
       commonjs(),
