@@ -1299,6 +1299,8 @@ static int32_t setup_state(void) {
   return 0;
 }
 
+uint32_t abi_version(void) { return REDIS_LUA_WASM_ABI_VERSION; }
+
 int32_t init(void) {
   if (g_eval_active) {
     return -1;

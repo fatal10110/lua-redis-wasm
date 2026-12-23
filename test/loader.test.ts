@@ -1,8 +1,10 @@
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { load } from "../src/index.ts";
+import { load, LuaEngine } from "../src/index.ts";
+import { SUPPORTED_ABI_VERSION } from "../src/loader-core.ts";
 
 async function readWasm(): Promise<Uint8Array> {
   const candidates = [
@@ -100,4 +102,130 @@ test("load() still succeeds with the real wasm bytes", async () => {
   const module = await settleWithin(load({ wasmBytes: wasm }));
   const engine = module.createStandalone();
   assert.equal(engine.eval("return 6 * 7"), 42);
+});
+
+/** Read an unsigned LEB128 integer: its value and the offset after it. */
+function readUleb(bytes: Uint8Array, offset: number): [value: number, next: number] {
+  let value = 0;
+  let shift = 0;
+  for (;;) {
+    const byte = bytes[offset++];
+    value |= (byte & 0x7f) << shift;
+    shift += 7;
+    if ((byte & 0x80) === 0) return [value >>> 0, offset];
+  }
+}
+
+/** Offset of the first entry of section `id`, after its entry count. */
+function sectionEntries(wasm: Uint8Array, id: number): number {
+  let offset = 8; // magic and version
+  while (offset < wasm.length) {
+    const [size, content] = readUleb(wasm, offset + 1);
+    if (wasm[offset] === id) return readUleb(wasm, content)[1];
+    offset = content + size;
+  }
+  throw new Error(`No section ${id} in the wasm binary`);
+}
+
+/** Offset of the name of the `abi_version` export. */
+function abiVersionExport(wasm: Uint8Array): number {
+  const entry = Buffer.from(name("abi_version"));
+  const at = Buffer.from(wasm).indexOf(entry, sectionEntries(wasm, 7));
+  assert.notEqual(at, -1, "the binary has no abi_version export");
+  return at + 1;
+}
+
+/** The real binary with an `abi_version` export that returns `version`. */
+async function wasmWithAbiVersion(version: number): Promise<Uint8Array> {
+  const wasm = await readWasm();
+  // The export entry is the name, a kind byte (0: function) and the index.
+  const [index] = readUleb(wasm, abiVersionExport(wasm) + "abi_version".length + 1);
+  const imported = WebAssembly.Module.imports(
+    new WebAssembly.Module(wasm as BufferSource)
+  ).filter((entry) => entry.kind === "function").length;
+  let body = sectionEntries(wasm, 10);
+  for (let i = imported; i < index; i++) {
+    const [size, start] = readUleb(wasm, body);
+    body = start + size;
+  }
+  // Size 4, no locals, `i32.const <version>`, `end`.
+  assert.deepEqual(
+    [...wasm.subarray(body, body + 5)],
+    [0x04, 0x00, 0x41, SUPPORTED_ABI_VERSION, 0x0b]
+  );
+  wasm[body + 3] = version;
+  return wasm;
+}
+
+/** The real binary as it was before `abi_version` existed: no such export. */
+async function wasmWithoutAbiVersion(): Promise<Uint8Array> {
+  const wasm = await readWasm();
+  wasm.set(Buffer.from("abi_versioX"), abiVersionExport(wasm));
+  return wasm;
+}
+
+/** What `abi_version` of a binary returns, undefined when it is not exported. */
+async function abiVersionOf(wasm: Uint8Array): Promise<unknown> {
+  const module = await WebAssembly.compile(wasm as BufferSource);
+  const imports: Record<string, Record<string, WebAssembly.ImportValue>> = {};
+  for (const entry of WebAssembly.Module.imports(module)) {
+    (imports[entry.module] ??= {})[entry.name] = () => 0;
+  }
+  const { abi_version: abiVersion } = (await WebAssembly.instantiate(module, imports)).exports;
+  return typeof abiVersion === "function" ? abiVersion() : undefined;
+}
+
+test("the wasm binary exports the ABI version the package supports", async () => {
+  assert.equal(await abiVersionOf(await readWasm()), SUPPORTED_ABI_VERSION);
+});
+
+test("a binary with a newer ABI version is rejected, naming both versions", async () => {
+  const newer = SUPPORTED_ABI_VERSION + 1;
+  const wasmBytes = await wasmWithAbiVersion(newer);
+  assert.equal(await abiVersionOf(wasmBytes), newer);
+  const expected = {
+    name: "Error",
+    message:
+      `redis_lua.wasm has ABI version ${newer}, but this version of lua-redis-wasm ` +
+      `supports ABI version ${SUPPORTED_ABI_VERSION} or older: upgrade lua-redis-wasm, ` +
+      `or use a redis_lua.wasm built from the same release`
+  };
+  await assert.rejects(settleWithin(load({ wasmBytes })), expected);
+  await assert.rejects(settleWithin(LuaEngine.createStandalone({ wasmBytes })), expected);
+});
+
+test("a newer ABI version is rejected behind a glue module that does not export it", async (t) => {
+  // A glue module built before `abi_version` existed ignores the export.
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "lua-redis-wasm-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const glue = new URL("../wasm/build/redis_lua.mjs", import.meta.url).href;
+  const modulePath = path.join(dir, "glue.mjs");
+  await fs.writeFile(
+    modulePath,
+    `import factory from ${JSON.stringify(glue)};
+export default async (options) => {
+  const module = await factory(options);
+  delete module._abi_version;
+  return module;
+};
+`
+  );
+  const newer = SUPPORTED_ABI_VERSION + 1;
+  await assert.rejects(
+    settleWithin(load({ modulePath, wasmBytes: await wasmWithAbiVersion(newer) })),
+    (err: Error) => err.message.startsWith(`redis_lua.wasm has ABI version ${newer},`)
+  );
+  const module = await settleWithin(load({ modulePath, wasmBytes: await readWasm() }));
+  assert.equal(module.createStandalone().eval("return 6 * 7"), 42);
+});
+
+test("a binary with an older ABI version, or without one, still runs scripts", async () => {
+  const older = await wasmWithAbiVersion(SUPPORTED_ABI_VERSION - 1);
+  assert.equal(await abiVersionOf(older), SUPPORTED_ABI_VERSION - 1);
+  const missing = await wasmWithoutAbiVersion();
+  assert.equal(await abiVersionOf(missing), undefined);
+  for (const wasmBytes of [older, missing]) {
+    const engine = await settleWithin(LuaEngine.createStandalone({ wasmBytes }));
+    assert.equal(engine.eval("return 6 * 7"), 42);
+  }
 });

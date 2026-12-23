@@ -39,6 +39,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   before without a `{ call }` member; with one, creating the engine throws `Failed
   to initialize Lua WASM engine`. Rebuild it from this release. The bundled files
   need no action.
+- **A check of the ABI version** (#118): the WASM binary exports `abi_version()`,
+  and creating an engine from a custom `.wasm` with a newer ABI than the package
+  supports throws an `Error` that names both versions. Before, nothing compared
+  them, and replies could be decoded wrongly without notice. An older binary, or
+  one without the export, is still accepted. See
+  [docs/abi.md](docs/abi.md#versioning).
 
 ### Changed
 

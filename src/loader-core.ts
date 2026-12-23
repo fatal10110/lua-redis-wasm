@@ -14,12 +14,24 @@
  */
 
 /**
+ * The newest ABI version of a WASM binary this package can talk to. Must match
+ * REDIS_LUA_WASM_ABI_VERSION in wasm/include/abi.h (see docs/abi.md, Versioning).
+ */
+export const SUPPORTED_ABI_VERSION = 6;
+
+/**
  * Type definition for the Emscripten module exports — the functions and memory
  * exported by the WASM module (names prefixed with `_` per Emscripten convention).
  */
 export type WasmExports = {
   /** Direct access to WASM linear memory */
   HEAPU8: Uint8Array;
+
+  /**
+   * ABI version of the binary (ABI 6). `instantiate()` checks it. Optional:
+   * absent from custom binaries built before it existed.
+   */
+  _abi_version?: () => number;
 
   /** Initialize the Lua VM. Returns 0 on success. */
   _init: () => number;
@@ -238,10 +250,32 @@ export function compiledModule(source: WasmSource): Promise<WebAssembly.Module> 
 }
 
 /**
+ * The error for a binary with a newer ABI than this package supports, whose
+ * replies could be decoded wrongly without notice; undefined when it can be
+ * used. An older binary, or one from before `abi_version` existed, is accepted:
+ * the engine detects the optional exports it lacks.
+ */
+function newerAbiError(exports: WebAssembly.Exports): Error | undefined {
+  const abiVersion = exports.abi_version;
+  if (typeof abiVersion !== "function") {
+    return undefined;
+  }
+  const version: number = abiVersion();
+  if (version <= SUPPORTED_ABI_VERSION) {
+    return undefined;
+  }
+  return new Error(
+    `redis_lua.wasm has ABI version ${version}, but this version of lua-redis-wasm ` +
+      `supports ABI version ${SUPPORTED_ABI_VERSION} or older: upgrade lua-redis-wasm, ` +
+      `or use a redis_lua.wasm built from the same release`
+  );
+}
+
+/**
  * Instantiate an already-loaded Emscripten factory with a compiled WASM module,
  * injecting the host callbacks into the module's imports. Every call creates a
- * new instance with its own linear memory, so engines share no state. Shared
- * by both platform loaders.
+ * new instance with its own linear memory, so engines share no state. Rejects a
+ * binary with a newer ABI. Shared by both platform loaders.
  */
 export async function instantiate(
   moduleFactory: EmscriptenModuleFactory,
@@ -272,6 +306,13 @@ export async function instantiate(
 
       WebAssembly.instantiate(wasmModule, imports)
         .then((instance) => {
+          // Asked of the instance, not of the glue: a custom glue module built
+          // before `abi_version` existed does not pass it on.
+          const abiError = newerAbiError(instance.exports);
+          if (abiError) {
+            failInstantiation(abiError);
+            return;
+          }
           successCallback(instance, wasmModule);
         })
         .catch((err: unknown) => {

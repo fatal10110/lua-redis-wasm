@@ -307,6 +307,11 @@ and a `TypeError` for a missing or incomplete
 takes no host, and the deprecated `load()` and `module.create()`, each for the
 options it takes.
 
+`LuaEngine.create`, `LuaEngine.createStandalone` and `load()` also throw an
+`Error` when the WASM binary cannot be loaded, or when its ABI version is newer
+than the package supports. In the second case the message names both versions
+(see [abi.md](abi.md#versioning)).
+
 `compile` also throws when a custom WASM binary built before it existed (ABI
 version 3 or older) has no `compile` export; the engine stays usable.
 

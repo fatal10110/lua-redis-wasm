@@ -133,6 +133,10 @@ HOST_IMPORT(host_redis_prop_call) PtrLen host_redis_prop_call(uint32_t id, uint3
                                                               uint32_t len);
 
 /* WASM exports */
+/* REDIS_LUA_WASM_ABI_VERSION of this binary. The loader calls it before anything
+ * else and rejects a version newer than it supports, so this export must keep
+ * its name and signature in every later version. */
+uint32_t abi_version(void);
 int32_t init(void);
 int32_t reset(void);
 int32_t close_vm(void);
