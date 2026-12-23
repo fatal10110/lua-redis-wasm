@@ -51,8 +51,9 @@ private. Use `LuaEngine.create`, and write `LuaEngine` instead of
 to it, from this version. A 2.1.0 binary works only together with its own `redis_lua.mjs`
 (`modulePath`); without that, creating the engine fails with
 `Failed to instantiate redis_lua.wasm`. Even then these are missing: `scriptFlags()`,
-`#!lua` lines, `{ call }` members, `numberArgFormat` and `meta.source`. A binary that is
-newer than the package is rejected.
+`#!lua` lines, `{ call }` members, `numberArgFormat`, `meta.source`, and the fuel charges
+for patterns, `string.find` and short coroutines. A binary that is newer than the package is
+rejected.
 
 **If you use `load()`.** It is deprecated; see
 [below](#replace-load-and-luawasmengine).

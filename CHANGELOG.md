@@ -38,14 +38,15 @@ that write an error reply as Redis 6.2, Redis 7 or Valkey does.
   (Redis 7.2.0–7.2.4: `1e15` is sent as `1e+15`) or `"shortest"` (Redis 7.2.5+ and
   Valkey). It comes with the `NumberArgFormat` type. See
   [docs/compat.md](docs/compat.md#number-arguments).
-- **`meta.source`** (#102): the Lua chunk `meta.line` is in, set only when it is
-  not the script. Its one value is `@err_handler_def`, with the `redis-6.2`
-  profile.
+- **`meta.source`** (#102): `@err_handler_def` when `meta.line` is a line of Redis
+  6.2's error handler (`redis-6.2`, or `compat.tableErrors: false`); not set otherwise.
 - **WASM ABI version 6** (2.1.0 had 4). This matters only if you load your own
   `redis_lua.wasm`: rebuild it from this release. One built from 2.1.0 runs scripts only
   together with its own `redis_lua.mjs` (`modulePath`). Even then it rejects `#!lua`
-  lines, ignores `numberArgFormat` and never sets `meta.source`; `scriptFlags()` throws
-  with it, and so does creating an engine with a `{ call }` member. The changes are listed in [docs/abi.md](docs/abi.md#versioning).
+  lines, ignores `numberArgFormat`, never sets `meta.source` and charges no fuel for
+  patterns, `string.find` and short coroutines; `scriptFlags()` throws with it, and so
+  does creating an engine with a `{ call }` member. The changes to the interface are
+  listed in [docs/abi.md](docs/abi.md#versioning).
 - **A check of the ABI version** (#118): the WASM binary exports `abi_version()`,
   and creating an engine from a custom `.wasm` with a newer ABI than the package
   supports throws an `Error` that names both versions. Before, nothing compared

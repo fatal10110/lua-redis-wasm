@@ -45,12 +45,12 @@ the host is missing, when `redisCall`, `redisPcall` or `log` is not a function, 
 - Returns a `ReplyValue`. To fail the command, return `{ err, code? }` or
   throw. `redis.call` raises the error in the script (see
   [errors.md](errors.md#errors-inside-the-script)).
-- A thrown exception becomes an error reply carrying its message. When the
-  message does not start with an uppercase error code, the generic `ERR` code
-  is added (`throw new Error("oops")` → `ERR oops`, like Redis's
-  `addReplyError`). A returned `{ err }` gets it only when
-  its message is a single word (`oops` → `ERR oops`, but `oops something` stays), so
-  include the code in what you return.
+- A thrown exception becomes an error reply carrying its message. When the message does
+  not start with an uppercase error code, `ERR` is added (`throw new Error("oops")` →
+  `ERR oops`).
+- A returned `{ err }` should include its code. In the Redis 7 error model `ERR` is added
+  only to a single word (`oops` → `ERR oops`, but `oops something` stays); with
+  `redis-6.2` nothing is added.
 - `args` is never empty. A `redis.call()` / `redis.pcall()` without arguments
   does not reach the host: the engine raises (or, for `redis.pcall`, returns)
   the server's `Please specify at least one argument ...` error, worded by the

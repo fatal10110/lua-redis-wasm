@@ -28,13 +28,13 @@ errors, and what `eval` throws. The README's
 | A `redis.call` argument was not a string or number | `command-arg-type`, `ERR` | `kind`, `line`, `sha` |
 | The script is not valid Lua | Lua's message, `ERR` | `kind` (`compile`), `line`, `sha` |
 | The `#!lua` line is bad | the server's message, `ERR` | none |
-| The engine could not start the script: `maxArgBytes` exceeded, `KEYS` and `ARGV` too large for the heap, a [nested evaluation](host-interface.md#nested-evaluation), no Lua VM after a failed `reset()` | the reason, `ERR` | none |
+| The engine could not start the script: `maxArgBytes` exceeded, no memory left to build `KEYS` and `ARGV` (larger ones [throw](#exceptions-thrown-by-the-engine)), a [nested evaluation](host-interface.md#nested-evaluation), no Lua VM after a failed `reset()` | the reason, `ERR` | none |
 | The engine could not return the script's result: `maxReplyBytes` exceeded, nested deeper than 1000 levels, too large for the heap | the reason, `ERR` | none |
 | The script returned an error: `return redis.pcall(...)`, `return redis.error_reply('x')` | the returned error, unchanged | none |
 
-Return messages with their code from your host callbacks, such as
-`ERR unknown command 'x'`, and nothing else. The
-position and the script's SHA1 are added when the error is written, not before.
+Return messages with their code from `redisCall` and `redisPcall`, such as
+`ERR unknown command 'x'`. Do not add the line and the SHA1 of the script: they are added
+when the error is written.
 
 ### `code` and `err`
 
@@ -233,16 +233,16 @@ What a script sees when it catches an error depends on the error model.
 | `redis.call` and other `redis.*` functions raise | a table, `{err='WRONGTYPE bad'}` | a string, `'WRONGTYPE bad'` |
 | `pcall(...)` returns | the text of `err` | the string |
 | the handler of `xpcall` gets | the table | the string |
-| your host throws an error without a code | `ERR` is added | `ERR` is added |
-| your host returns `{ err }` without a code | `ERR` is added to a single word: `oops` → `ERR oops`, but `oops something` stays | nothing is added |
+| `redisCall` or `redisPcall` throws an error without a code | `ERR` is added | `ERR` is added |
+| `redisCall` or `redisPcall` returns `{ err }` without a code | `ERR` is added to a single word: `oops` → `ERR oops`, but `oops something` stays | nothing is added |
 | `redis.pcall` returns | `{err='...'}` | `{err='...'}` |
 
 - In the Redis 7 model, a host command error becomes
   `{err='CODE message', ignore_error_stats_update=true}`, as in Redis.
-- An exception from your `log`, `onSetResp` or a
-  [`redisProps` function](host-interface.md#host-functions-on-the-redis-table) is raised the
-  same way. In the Redis 7 model `log sink down` becomes `ERR log sink down`, while
-  `ERR x` and `WRONGTYPE x` are kept.
+- An exception from your `log` or `onSetResp`, and an error thrown or returned by a
+  [`redisProps` function](host-interface.md#host-functions-on-the-redis-table), is raised in
+  the script too. In the Redis 7 model `log sink down` becomes `ERR log sink down`, while
+  `ERR x` and `WRONGTYPE x` are kept. In the Redis 6.2 model nothing is added.
 - The engine's own errors, such as `reached lua stack limit`, follow the model too.
 - The fuel limit cannot be caught.
 - `redis.pcall` with an argument that is not a string or number returns an error table, and
@@ -279,12 +279,15 @@ script:
 | `Error: LuaEngine is unusable: ...` | an earlier call threw one of the two errors above (`cause` holds the original error) | unusable |
 | `Error: LuaEngine has been disposed` | `dispose()` was called | disposed |
 
-`LuaEngine.create` throws for bad options: a `RangeError` for an invalid
-[limit](limits.md), [`profile` or `compat` value](compat.md#compatibility-profiles),
-and a `TypeError` for a missing or incomplete
-[host](host-interface.md#redishost) and for an invalid member of `redisProps`. So do `LuaEngine.createStandalone`, which
-takes no host, and the deprecated `load()` and `module.create()`, each for the
-options it takes.
+`LuaEngine.create` and `LuaEngine.createStandalone` throw for bad options:
+
+- a `RangeError` for an invalid [limit](limits.md), or an invalid
+  [`profile` or `compat` value](compat.md#compatibility-profiles);
+- a `TypeError` for a missing or incomplete [host](host-interface.md#redishost), or an
+  invalid member of `redisProps`.
+
+The deprecated `load()` and `module.create()` throw the same errors for the options they
+take.
 
 `LuaEngine.create`, `LuaEngine.createStandalone` and `load()` also throw an
 `Error` when the WASM binary cannot be loaded, or when its ABI version is newer
