@@ -7,7 +7,7 @@ Limits are optional and all enforced by the WASM runtime (see
 
 | Limit | Meaning | Default |
 | --- | --- | --- |
-| `maxFuel` | Instruction budget for a script | 10,000,000 (0 = default) |
+| `maxFuel` | Instruction budget for a script; pattern matching counts too | 10,000,000 (0 = default) |
 | `maxReplyBytes` | Max encoded reply size, checked while encoding | no limit |
 | `maxArgBytes` | Max encoded KEYS + ARGV size | no limit |
 

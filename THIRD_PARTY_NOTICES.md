@@ -144,9 +144,9 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Lua 5.1
 - Files: the Lua core and standard libraries in `vendor/valkey/deps/lua/src` compiled into the
-  WASM module (`lapi.c` … `lzio.c`, `lauxlib.c`, `lbaselib.c`, `ltablib.c`, `lstrlib.c`,
-  `lmathlib.c`, `loslib.c`), and `wasm/src/redis_math.c` (derived from `lmathlib.c`). License
-  text from `vendor/valkey/deps/lua/COPYRIGHT`.
+  WASM module (`lapi.c` … `lzio.c`, `lauxlib.c`, `lbaselib.c`, `ltablib.c`, `lstrlib.c`
+  through `wasm/src/lua_string_checked.c`, `lmathlib.c`, `loslib.c`), and
+  `wasm/src/redis_math.c` (derived from `lmathlib.c`). License text from `vendor/valkey/deps/lua/COPYRIGHT`.
 - Copyright: Lua.org, PUC-Rio (1994–2012)
 - License: MIT
 

@@ -152,6 +152,15 @@ This changes the type declarations only:
   `eval` threw `RuntimeError: Aborted()` and the engine was unusable; a failure
   while Lua built the packed string also leaked the pack buffer. See
   [docs/limits.md](docs/limits.md).
+- **Pattern matching costs fuel** (#116). A short script with a pattern that
+  backtracks heavily, such as `string.find(('a'):rep(20), ('a*'):rep(20) .. 'b')`,
+  could block the thread for minutes or longer, whatever `maxFuel` was; now it is
+  killed. `string.find` with a pattern, `match`, `gmatch` and `gsub` cost about
+  0.1 to 1 instruction per byte for ordinary patterns; raise `maxFuel` if a script
+  runs them over many megabytes. Results and error messages do not change. A plain
+  `string.find` and other C functions are still not charged:
+  [docs/limits.md](docs/limits.md#limit-wall-clock-time) shows how to enforce a
+  deadline with a `Worker`.
 
 ## [2.1.0] - 2026-09-27
 

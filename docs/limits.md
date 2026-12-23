@@ -12,7 +12,7 @@ All limits are enforced by the WASM runtime.
 
 | Limit | Default | Meaning | On overflow |
 |---|---|---|---|
-| `maxFuel` | 10,000,000 | Lua VM instructions per evaluation | `ERR Script killed by fuel limit` |
+| `maxFuel` | 10,000,000 | Lua VM instructions per evaluation, plus the work of pattern matching | `ERR Script killed by fuel limit` |
 | `maxReplyBytes` | no limit | Size of the encoded script reply | `ERR reply exceeds configured limit` |
 | `maxArgBytes` | no limit | Size of the encoded KEYS + ARGV array | `ERR KEYS/ARGV exceeds configured limit` |
 
@@ -36,7 +36,8 @@ All limits are enforced by the WASM runtime.
   of 1000, not Redis's wall-clock `lua-time-limit` / `busy-reply-threshold`. The
   engine runs one script synchronously, so there is no `BUSY` reply,
   `SCRIPT KILL` or `SHUTDOWN NOSAVE`, and time spent in host callbacks or inside
-  C functions such as `string.rep` is not charged.
+  C functions other than the pattern matcher is not charged (see
+  [Limit wall-clock time](#limit-wall-clock-time)).
 - Each evaluation starts with the full budget.
 - A script that spends the budget aborts with
   code `ERR` and `err` `Script killed by fuel limit`, plus the usual `meta`
@@ -51,6 +52,81 @@ All limits are enforced by the WASM runtime.
   1000 after every 1000 it runs. Work spread over many short coroutines is
   therefore bounded by the budget too; the default one allows just under 10,000
   coroutines per evaluation.
+- Pattern matching costs fuel for the work it does, so a pattern that backtracks
+  heavily, such as `('a*'):rep(20) .. 'b'`, is killed like an endless loop. This
+  covers `string.find` with a pattern, `string.match`, `string.gmatch` (and its
+  alias `gfind`) and `string.gsub`. Ten steps of the matcher cost one
+  instruction, charged 1000 instructions at a time; a step is an attempt to match
+  the rest of the pattern, or a character compared with a pattern item. Long
+  `[sets]`, `%b()`, back-references (`%1`) and `gsub` replacement strings add
+  steps for their length.
+- An ordinary pattern costs about 0.1 to 1 instruction per byte of the subject:
+  on 1.1 MB of text, `s:gsub('%s+', ' ')` costs 281,000 and
+  `s:gmatch('(%w+)=(%w+)')` with its loop 1,081,000. A script that runs patterns
+  over many megabytes may need a higher `maxFuel`.
+
+## Limit wall-clock time
+`maxFuel` does not bound time. These are not charged:
+- host callbacks;
+- C functions other than the pattern matcher. Most take time in proportion to the
+  data they handle, but a plain `string.find` (`plain` set to `true`, or no
+  special characters in the pattern) can take the product of the two lengths:
+  looking for 200,000 bytes in 400,000 took 18 seconds in one measurement.
+
+The engine runs on the calling thread and cannot be interrupted from it, so a
+timer in that thread does not fire while a script runs. For a hard deadline, run
+the engine in a `Worker` and terminate the worker:
+
+```js
+// lua-worker.mjs
+import { parentPort, workerData } from "node:worker_threads";
+import { LuaEngine } from "lua-redis-wasm";
+
+const engine = await LuaEngine.createStandalone({ limits: { maxFuel: 10_000_000 } });
+parentPort.postMessage(engine.eval(workerData.script));
+```
+
+```js
+// run-script.mjs
+import { Worker } from "node:worker_threads";
+
+export function runScript(script, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("./lua-worker.mjs", import.meta.url), { workerData: { script } });
+    const timer = setTimeout(() => {
+      worker.terminate(); // stops the thread even inside a running script
+      reject(new Error(`script stopped after ${timeoutMs} ms`));
+    }, timeoutMs);
+    worker.once("message", (reply) => {
+      clearTimeout(timer);
+      resolve(reply);
+    });
+    worker.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+```
+
+```js
+import { runScript } from "./run-script.mjs";
+
+console.log(await runScript("return 1 + 1", 5000)); // 2
+
+// One plain search that would take many minutes: a C call that costs no fuel.
+const slow = "return string.find(string.rep('a', 4e6), string.rep('a', 2e6) .. 'b', 1, true)";
+await runScript(slow, 5000).catch((error) => console.log(error.message)); // script stopped after 5000 ms
+```
+
+- The time includes starting the worker and loading the engine. To avoid that
+  cost for each script, keep a worker and send it scripts as messages, and start
+  a new one after `terminate()`: the engine is lost with its thread.
+- Replies are copied between threads, so a `Buffer` arrives as a `Uint8Array`.
+- Host callbacks are synchronous functions and cannot be sent to a worker: create
+  the engine with its `host` inside the worker, with the data it needs.
+- Browsers have the same `Worker` and `terminate()`, with `onmessage` and
+  `postMessage` in place of `node:worker_threads`.
 
 ## Memory
 - The WASM heap is fixed at 64 MiB, of which 2 MiB is the C stack, leaving

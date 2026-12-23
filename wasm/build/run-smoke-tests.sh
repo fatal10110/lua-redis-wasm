@@ -9,7 +9,8 @@ VALKEY_SRC="$ROOT_DIR/vendor/valkey/src"
 LUA_SRC_DIR="$LUA_DEPS"
 
 LUA_CORE="lapi.c lcode.c ldebug.c ldo.c ldump.c lfunc.c lgc.c llex.c lmem.c lobject.c lopcodes.c lparser.c lstate.c lstring.c ltable.c ltm.c lundump.c lvm.c lzio.c"
-LUA_LIBS="lauxlib.c lbaselib.c ltablib.c lstrlib.c lmathlib.c loslib.c"
+LUA_LIBS="lauxlib.c lbaselib.c ltablib.c lmathlib.c loslib.c"
+# lstrlib.c is compiled through wasm/src/lua_string_checked.c.
 # lua_cjson.c is compiled through wasm/src/lua_cjson_checked.c, which also
 # replaces strbuf.c.
 LUA_MODULES="lua_struct.c lua_bit.c fpconv.c"
@@ -30,7 +31,7 @@ for file in $LUA_MODULES; do
 done
 MODULE_FILES="$MODULE_FILES $ROOT_DIR/vendor/valkey/deps/fpconv/fpconv_dtoa.c" # redis.call number args
 
-COMMON_SRC="$ROOT_DIR/wasm/src/runtime.c $ROOT_DIR/wasm/src/redis_api.c $ROOT_DIR/wasm/src/redis_math.c $ROOT_DIR/wasm/src/shebang.c $ROOT_DIR/wasm/src/byte_buffer.c $ROOT_DIR/wasm/src/lua_cmsgpack_checked.c $ROOT_DIR/wasm/src/lua_cjson_checked.c $ROOT_DIR/wasm/src/tests/test_host_stubs.c $VALKEY_SRC/rand.c $CORE_FILES $LIB_FILES $MODULE_FILES"
+COMMON_SRC="$ROOT_DIR/wasm/src/runtime.c $ROOT_DIR/wasm/src/redis_api.c $ROOT_DIR/wasm/src/redis_math.c $ROOT_DIR/wasm/src/shebang.c $ROOT_DIR/wasm/src/byte_buffer.c $ROOT_DIR/wasm/src/lua_cmsgpack_checked.c $ROOT_DIR/wasm/src/lua_cjson_checked.c $ROOT_DIR/wasm/src/lua_string_checked.c $ROOT_DIR/wasm/src/tests/test_host_stubs.c $VALKEY_SRC/rand.c $CORE_FILES $LIB_FILES $MODULE_FILES"
 
 mkdir -p "$OUT_DIR"
 
