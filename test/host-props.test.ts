@@ -235,8 +235,9 @@ for (const profile of PROFILES) {
             if (args.length !== 1) {
               return { err: Buffer.from(ARITY[String(profile)]) };
             }
-            const flags = Buffer.isBuffer(args[0]) ? Number(args[0].toString()) : args[0];
-            if (typeof flags === "number" && (Math.trunc(flags) & ~3) !== 0) {
+            // The example of docs/host-interface.md.
+            const flags = Buffer.isBuffer(args[0]) ? Number(args[0].toString()) || 0 : args[0];
+            if (typeof flags === "number" && !(flags > -1 && flags < 4)) {
               return { err: Buffer.from(BAD_FLAGS) };
             }
           },
@@ -250,14 +251,14 @@ for (const profile of PROFILES) {
       code: "ERR",
       line: 2,
     });
-    for (const flags of ["99", "'99'"]) {
+    for (const flags of ["99", "'99'", "4", "-1", "4294967296", "'4294967296'", "1/0", "0/0"]) {
       assert.deepEqual(errorOf(engine.eval(`redis.set_repl(${flags})`)), {
         err: BAD_FLAGS,
         code: "ERR",
         line: 1,
       });
     }
-    for (const flags of ["1", "'1'", "1.5", "nil", "{}"]) {
+    for (const flags of ["1", "'1'", "1.5", "3.9", "-0.5", "'abc'", "nil", "{}"]) {
       assert.equal(engine.eval(`redis.set_repl(${flags}) return 1`), 1, flags);
     }
     // pcall sees Redis's message: with the ERR code from 7.0 on, bare in 6.2.

@@ -64,10 +64,10 @@ engine.dispose(); // close the VM and drop the WASM instance
 
 ### Binary Protocol (ABI)
 
-ABI version 4; the full spec is in `docs/abi.md`.
+ABI version 6; the full spec is in `docs/abi.md`.
 
 Reply encoding: `[type: u8][length_or_count: u32le][payload]`
-- Type tags: 0x00=NULL, 0x01=INTEGER, 0x02=BULK STRING, 0x03=ARRAY, 0x04=STATUS, 0x05=ERROR, 0x06=SCRIPT ERROR (`[line: u32le][flags: u8]`, engine kind/name when flagged, then the message; flag 0x04 marks a compile error), 0x07-0x0c=RESP3 (boolean, double, map, set, big number, verbatim)
+- Type tags: 0x00=NULL, 0x01=INTEGER, 0x02=BULK STRING, 0x03=ARRAY, 0x04=STATUS, 0x05=ERROR, 0x06=SCRIPT ERROR (`[line: u32le][flags: u8]`, engine kind/name when flagged, then the message; flag 0x04 marks a compile error, 0x08 a failure of the Redis 6.2 error handler), 0x07-0x0c=RESP3 (boolean, double, map, set, big number, verbatim)
 
 Argument encoding: `[count: u32le][len1: u32le][data1][len2: u32le][data2]...`
 

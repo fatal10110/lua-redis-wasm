@@ -113,8 +113,9 @@ export type WasmExports = {
 
   /**
    * Caller of the redis.call/pcall, or the redisProps host function, currently
-   * dispatched to the host: pointer to its NUL-terminated chunk source (0 when unknown) and its line (-1 for a C
-   * frame). Only meaningful inside host_redis_call/pcall/prop_call.
+   * dispatched to the host: pointer to its NUL-terminated chunk source (0 when
+   * unknown) and its line (-1 for a C frame). Only meaningful inside
+   * host_redis_call/pcall/prop_call.
    */
   _current_call_source?: () => number;
   _current_call_line?: () => number;
