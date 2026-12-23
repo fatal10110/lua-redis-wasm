@@ -5,6 +5,7 @@
  * the globals allow/deny lists and table protection, the error handler, and the
  * Lua -> RESP reply conversion. */
 #include "../include/abi.h"
+#include "byte_buffer.h"
 #include "redis_api.h"
 #include "redis_math.h"
 #include "shebang.h"
@@ -20,22 +21,6 @@
 
 #define DEFAULT_FUEL_LIMIT 10000000
 #define FUEL_HOOK_STEP 1000
-
-/* Why a ReplyBuffer write failed (ReplyBuffer.status). */
-#define RB_OK 0
-#define RB_NO_MEMORY 1  /* the heap could not grow the buffer */
-#define RB_OVER_LIMIT 2 /* the write would take the reply past `limit` */
-
-typedef struct ReplyBuffer {
-  uint8_t *data;
-  size_t len;
-  size_t cap;
-  /* Maximum size of the encoded reply in bytes, 0 for none. Enforced on every
-   * write, so an oversized reply fails as soon as it crosses the limit instead
-   * of being built in full first. */
-  size_t limit;
-  int status;
-} ReplyBuffer;
 
 static lua_State *g_state = NULL;
 static int64_t g_fuel_remaining = DEFAULT_FUEL_LIMIT;
@@ -74,13 +59,6 @@ static const char *g_engine_error_kind = NULL;
 
 static int is_engine_error(lua_State *L, int idx);
 
-static void write_u32_le(uint8_t *dst, uint32_t value) {
-  dst[0] = (uint8_t)(value & 0xFF);
-  dst[1] = (uint8_t)((value >> 8) & 0xFF);
-  dst[2] = (uint8_t)((value >> 16) & 0xFF);
-  dst[3] = (uint8_t)((value >> 24) & 0xFF);
-}
-
 static void write_i64_le(uint8_t *dst, int64_t value) {
   uint64_t uvalue = (uint64_t)value;
   dst[0] = (uint8_t)(uvalue & 0xFF);
@@ -97,61 +75,11 @@ static void write_f64_le(uint8_t *dst, double value) {
   memcpy(dst, &value, sizeof(value)); /* wasm is little-endian */
 }
 
-static void rb_init(ReplyBuffer *rb) {
-  rb->data = NULL;
-  rb->len = 0;
-  rb->cap = 0;
-  rb->limit = 0;
-  rb->status = RB_OK;
-}
-
-// Makes room for `extra` more bytes. Fails (-1, reason in rb->status) when the
-// heap is exhausted or when the reply would exceed rb->limit; the capacity
-// never grows past the limit.
-static int rb_reserve(ReplyBuffer *rb, size_t extra) {
-  if (extra > SIZE_MAX - rb->len) {
-    rb->status = RB_NO_MEMORY;
-    return -1;
-  }
-  size_t needed = rb->len + extra;
-  if (rb->limit > 0 && needed > rb->limit) {
-    rb->status = RB_OVER_LIMIT;
-    return -1;
-  }
-  if (needed <= rb->cap) {
-    return 0;
-  }
-  size_t new_cap = rb->cap == 0 ? 256 : rb->cap;
-  while (new_cap < needed) {
-    new_cap = new_cap > SIZE_MAX / 2 ? needed : new_cap * 2;
-  }
-  if (rb->limit > 0 && new_cap > rb->limit) {
-    new_cap = rb->limit;
-  }
-  uint8_t *next = (uint8_t *)realloc(rb->data, new_cap);
-  if (!next) {
-    rb->status = RB_NO_MEMORY;
-    return -1;
-  }
-  rb->data = next;
-  rb->cap = new_cap;
-  return 0;
-}
-
-static int rb_append(ReplyBuffer *rb, const void *data, size_t len) {
-  if (rb_reserve(rb, len) != 0) {
-    return -1;
-  }
-  memcpy(rb->data + rb->len, data, len);
-  rb->len += len;
-  return 0;
-}
-
-static int rb_write_header(ReplyBuffer *rb, uint8_t type, uint32_t count_or_len) {
+static int rb_write_header(ByteBuffer *rb, uint8_t type, uint32_t count_or_len) {
   uint8_t header[5];
   header[0] = type;
   write_u32_le(header + 1, count_or_len);
-  return rb_append(rb, header, sizeof(header));
+  return bb_append(rb, header, sizeof(header));
 }
 
 // Hands the encoded reply to the caller (released with free_mem) and leaves rb
@@ -159,12 +87,12 @@ static int rb_write_header(ReplyBuffer *rb, uint8_t type, uint32_t count_or_len)
 // never needs twice its size on the fixed heap; spare capacity is given back
 // with a shrinking realloc. With nothing encoded, any buffer is freed and
 // {0, 0} is returned.
-static PtrLen rb_finalize(ReplyBuffer *rb) {
+static PtrLen rb_finalize(ByteBuffer *rb) {
   PtrLen out = {0, 0};
   uint8_t *mem = rb->data;
   size_t len = rb->len;
   size_t cap = rb->cap;
-  rb_init(rb);
+  bb_init(rb);
   if (!mem || len == 0) {
     free(mem);
     return out;
@@ -182,9 +110,9 @@ static PtrLen rb_finalize(ReplyBuffer *rb) {
 
 // Appends a reply string, mapping "\r\n" to spaces like Redis so the value can
 // never break RESP framing.
-static int rb_append_single_line(ReplyBuffer *rb, const char *str, size_t len) {
+static int rb_append_single_line(ByteBuffer *rb, const char *str, size_t len) {
   size_t start = rb->len;
-  if (rb_append(rb, str, len) != 0) {
+  if (bb_append(rb, str, len) != 0) {
     return -1;
   }
   for (size_t i = start; i < rb->len; i++) {
@@ -195,7 +123,7 @@ static int rb_append_single_line(ReplyBuffer *rb, const char *str, size_t len) {
   return 0;
 }
 
-static int rb_write_single_line(ReplyBuffer *rb, uint8_t type, const char *str, size_t len) {
+static int rb_write_single_line(ByteBuffer *rb, uint8_t type, const char *str, size_t len) {
   if (rb_write_header(rb, type, (uint32_t)len) != 0) {
     return -1;
   }
@@ -213,12 +141,12 @@ static size_t error_len(const char *msg) {
 }
 
 static PtrLen reply_error(const char *msg, size_t len) {
-  ReplyBuffer rb;
-  rb_init(&rb);
+  ByteBuffer rb;
+  bb_init(&rb);
   if (rb_write_header(&rb, REPLY_ERROR, (uint32_t)len) != 0) {
     return (PtrLen){0, 0};
   }
-  if (rb_append(&rb, msg, len) != 0) {
+  if (bb_append(&rb, msg, len) != 0) {
     free(rb.data);
     return (PtrLen){0, 0};
   }
@@ -261,28 +189,28 @@ static PtrLen reply_script_error(const char *msg, uint32_t line, uint8_t flags,
   size_t kind_len = engine ? strlen(engine->kind) : 0;
   size_t name_len = engine && engine->name ? engine->name_len : 0;
   size_t engine_len = engine ? 8 + kind_len + name_len : 0;
-  ReplyBuffer rb;
-  rb_init(&rb);
+  ByteBuffer rb;
+  bb_init(&rb);
   if (rb_write_header(&rb, REPLY_SCRIPT_ERROR, (uint32_t)(5 + engine_len + len)) != 0) {
     return (PtrLen){0, 0};
   }
   uint8_t prefix[5];
   write_u32_le(prefix, line);
   prefix[4] = flags;
-  int rc = rb_append(&rb, prefix, sizeof(prefix));
+  int rc = bb_append(&rb, prefix, sizeof(prefix));
   if (rc == 0 && engine) {
     uint8_t field[4];
     write_u32_le(field, (uint32_t)kind_len);
-    rc = rb_append(&rb, field, sizeof(field));
+    rc = bb_append(&rb, field, sizeof(field));
     if (rc == 0) {
-      rc = rb_append(&rb, engine->kind, kind_len);
+      rc = bb_append(&rb, engine->kind, kind_len);
     }
     if (rc == 0) {
       write_u32_le(field, engine->name ? (uint32_t)name_len : ENGINE_ERROR_NO_NAME);
-      rc = rb_append(&rb, field, sizeof(field));
+      rc = bb_append(&rb, field, sizeof(field));
     }
     if (rc == 0 && name_len > 0) {
-      rc = rb_append(&rb, engine->name, name_len);
+      rc = bb_append(&rb, engine->name, name_len);
     }
   }
   if (rc == 0) {
@@ -385,7 +313,7 @@ static int script_error_handler(lua_State *L) {
 #define ENCODE_FAILED -1
 #define ENCODE_STACK_LIMIT -2
 
-static int encode_value(lua_State *L, int idx, ReplyBuffer *rb, int depth);
+static int encode_value(lua_State *L, int idx, ByteBuffer *rb, int depth);
 
 static size_t table_pair_count(lua_State *L, int idx) {
   size_t count = 0;
@@ -397,7 +325,7 @@ static size_t table_pair_count(lua_State *L, int idx) {
   return count;
 }
 
-static int encode_map(lua_State *L, int idx, ReplyBuffer *rb, int depth) {
+static int encode_map(lua_State *L, int idx, ByteBuffer *rb, int depth) {
   size_t count = table_pair_count(L, idx);
   if (rb_write_header(rb, REPLY_MAP, (uint32_t)count) != 0) {
     return ENCODE_FAILED;
@@ -417,7 +345,7 @@ static int encode_map(lua_State *L, int idx, ReplyBuffer *rb, int depth) {
   return 0;
 }
 
-static int encode_set(lua_State *L, int idx, ReplyBuffer *rb, int depth) {
+static int encode_set(lua_State *L, int idx, ByteBuffer *rb, int depth) {
   size_t count = table_pair_count(L, idx);
   if (rb_write_header(rb, REPLY_SET, (uint32_t)count) != 0) {
     return ENCODE_FAILED;
@@ -446,7 +374,7 @@ static int rawget_field(lua_State *L, int idx, const char *key) {
   return lua_type(L, -1);
 }
 
-static int encode_typed_table(lua_State *L, int idx, ReplyBuffer *rb, int depth) {
+static int encode_typed_table(lua_State *L, int idx, ByteBuffer *rb, int depth) {
   if (rawget_field(L, idx, "double") == LUA_TNUMBER) {
     double value = (double)lua_tonumber(L, -1);
     uint8_t payload[8];
@@ -455,7 +383,7 @@ static int encode_typed_table(lua_State *L, int idx, ReplyBuffer *rb, int depth)
     if (rb_write_header(rb, REPLY_DOUBLE, sizeof(payload)) != 0) {
       return -1;
     }
-    return rb_append(rb, payload, sizeof(payload));
+    return bb_append(rb, payload, sizeof(payload));
   }
   lua_pop(L, 1);
 
@@ -486,13 +414,13 @@ static int encode_typed_table(lua_State *L, int idx, ReplyBuffer *rb, int depth)
       int rc = rb_write_header(rb, REPLY_VERBATIM,
                                (uint32_t)(sizeof(format_header) + format_len + string_len));
       if (rc == 0) {
-        rc = rb_append(rb, format_header, sizeof(format_header));
+        rc = bb_append(rb, format_header, sizeof(format_header));
       }
       if (rc == 0) {
-        rc = rb_append(rb, format, format_len);
+        rc = bb_append(rb, format, format_len);
       }
       if (rc == 0) {
-        rc = rb_append(rb, string, string_len);
+        rc = bb_append(rb, string, string_len);
       }
       lua_settop(L, vt - 1);
       return rc;
@@ -521,7 +449,7 @@ static int encode_typed_table(lua_State *L, int idx, ReplyBuffer *rb, int depth)
   return 1;
 }
 
-static int encode_table(lua_State *L, int idx, ReplyBuffer *rb, int depth) {
+static int encode_table(lua_State *L, int idx, ByteBuffer *rb, int depth) {
   if (idx < 0) {
     idx = lua_gettop(L) + idx + 1;
   }
@@ -588,7 +516,7 @@ static int64_t lua_number_to_reply_int(lua_Number num) {
   return INT64_MIN;
 }
 
-static int encode_value(lua_State *L, int idx, ReplyBuffer *rb, int depth) {
+static int encode_value(lua_State *L, int idx, ByteBuffer *rb, int depth) {
   // Like Redis's luaReplyToRedisReply: make room for the (at most 4) slots a
   // table conversion pushes before recursing, instead of writing past the end
   // of the Lua stack. Deep or cyclic tables hit this (or the depth cap, see
@@ -608,7 +536,7 @@ static int encode_value(lua_State *L, int idx, ReplyBuffer *rb, int depth) {
       }
       uint8_t payload[8];
       write_i64_le(payload, lua_number_to_reply_int(num));
-      return rb_append(rb, payload, sizeof(payload));
+      return bb_append(rb, payload, sizeof(payload));
     }
     case LUA_TBOOLEAN:
       if (redis_resp_version() == 3) {
@@ -616,7 +544,7 @@ static int encode_value(lua_State *L, int idx, ReplyBuffer *rb, int depth) {
         if (rb_write_header(rb, REPLY_BOOL, sizeof(payload)) != 0) {
           return -1;
         }
-        return rb_append(rb, &payload, sizeof(payload));
+        return bb_append(rb, &payload, sizeof(payload));
       }
       if (lua_toboolean(L, idx)) {
         if (rb_write_header(rb, REPLY_INT, 8) != 0) {
@@ -624,7 +552,7 @@ static int encode_value(lua_State *L, int idx, ReplyBuffer *rb, int depth) {
         }
         uint8_t payload[8];
         write_i64_le(payload, 1);
-        return rb_append(rb, payload, sizeof(payload));
+        return bb_append(rb, payload, sizeof(payload));
       }
       return rb_write_header(rb, REPLY_NULL, 0);
     case LUA_TSTRING: {
@@ -636,7 +564,7 @@ static int encode_value(lua_State *L, int idx, ReplyBuffer *rb, int depth) {
       if (rb_write_header(rb, REPLY_BULK, (uint32_t)len) != 0) {
         return -1;
       }
-      return rb_append(rb, str, len);
+      return bb_append(rb, str, len);
     }
     case LUA_TTABLE:
       return encode_table(L, idx, rb, depth);
@@ -655,7 +583,7 @@ static int encode_value(lua_State *L, int idx, ReplyBuffer *rb, int depth) {
  * "reached lua stack limit" error. Redis writes that error in place of the
  * too-deep element, which here would hand the host a reply thousands of levels
  * deep, so the whole reply is replaced with the error instead. */
-static int encode_lua_value(lua_State *L, int idx, ReplyBuffer *rb) {
+static int encode_lua_value(lua_State *L, int idx, ByteBuffer *rb) {
   static const char stack_limit_msg[] = "ERR reached lua stack limit";
   if (idx < 0) {
     idx = lua_gettop(L) + idx + 1;
@@ -1222,7 +1150,7 @@ static const char *set_script_keys_argv(lua_State *L, KeysArgvCtx *ctx) {
 }
 
 typedef struct EncodeReplyCtx {
-  ReplyBuffer *rb;
+  ByteBuffer *rb;
   int rc;
 } EncodeReplyCtx;
 
@@ -1236,7 +1164,7 @@ static int encode_reply_body(lua_State *L) {
 /* encode_lua_value in protected mode. The encoder pushes Lua strings and grows
  * the Lua stack, which raise a memory error when the heap is exhausted; that
  * fails the encoding like a reply buffer that cannot grow. */
-static int encode_reply(lua_State *L, int idx, ReplyBuffer *rb) {
+static int encode_reply(lua_State *L, int idx, ByteBuffer *rb) {
   if (idx < 0) {
     idx = lua_gettop(L) + idx + 1;
   }
@@ -1367,8 +1295,7 @@ static int32_t setup_state(void) {
     return -1;
   }
   lua_settop(g_state, 0);
-  lua_sethook(g_state, fuel_hook, LUA_MASKCOUNT, FUEL_HOOK_STEP);
-  reset_fuel();
+  reset_fuel(); /* also installs the fuel hook */
   return 0;
 }
 
@@ -1388,14 +1315,7 @@ int32_t init(void) {
  * a VM that is missing because a previous init/reset/rebuild ran out of memory
  * or close_vm ran. */
 int32_t reset(void) {
-  if (g_eval_active) {
-    return -1;
-  }
-  if (g_state) {
-    lua_close(g_state);
-    g_state = NULL;
-  }
-  return setup_state();
+  return init();
 }
 
 /* Closes the VM for good (the engine is being disposed). Idempotent; refused
@@ -1464,13 +1384,13 @@ static PtrLen reply_shebang_error(const Shebang *shebang) {
   size_t text_len = strlen(shebang->error);
   size_t end_len = strlen(shebang->error_end);
   size_t len = sizeof(code) - 1 + text_len + shebang->detail_len + end_len;
-  ReplyBuffer rb;
-  rb_init(&rb);
+  ByteBuffer rb;
+  bb_init(&rb);
   if (rb_write_header(&rb, REPLY_ERROR, (uint32_t)len) != 0 ||
-      rb_append(&rb, code, sizeof(code) - 1) != 0 ||
-      rb_append(&rb, shebang->error, text_len) != 0 ||
+      bb_append(&rb, code, sizeof(code) - 1) != 0 ||
+      bb_append(&rb, shebang->error, text_len) != 0 ||
       rb_append_single_line(&rb, shebang->detail, shebang->detail_len) != 0 ||
-      rb_append(&rb, shebang->error_end, end_len) != 0) {
+      bb_append(&rb, shebang->error_end, end_len) != 0) {
     free(rb.data);
     return (PtrLen){0, 0};
   }
@@ -1593,8 +1513,8 @@ static PtrLen run_script(const char *script, size_t script_len, int has_args,
     lua_settop(g_state, 0);
     return out;
   }
-  ReplyBuffer rb;
-  rb_init(&rb);
+  ByteBuffer rb;
+  bb_init(&rb);
   rb.limit = g_max_reply_bytes;
   int rc = encode_reply(g_state, -1, &rb);
   lua_settop(g_state, 0);
@@ -1604,7 +1524,7 @@ static PtrLen run_script(const char *script, size_t script_len, int has_args,
     // error in encode_reply).
     int status = rb.status;
     free(rb.data);
-    if (status == RB_OVER_LIMIT) {
+    if (status == BB_OVER_LIMIT) {
       return REPLY_ERROR_LIT("ERR reply exceeds configured limit");
     }
     return REPLY_ERROR_LIT("ERR reply encoding failed");
@@ -1707,8 +1627,8 @@ static PtrLen compile_script_guarded(void *arg) {
   PtrLen out;
   if (load_script(g_state, run->script, run->script_len, &out) == 0) {
     // Every reply is non-empty (see run_guarded): success is an encoded nil.
-    ReplyBuffer rb;
-    rb_init(&rb);
+    ByteBuffer rb;
+    bb_init(&rb);
     out = rb_write_header(&rb, REPLY_NULL, 0) == 0 ? rb_finalize(&rb) : (PtrLen){0, 0};
   }
   lua_settop(g_state, top);
