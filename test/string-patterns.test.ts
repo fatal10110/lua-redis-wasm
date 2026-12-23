@@ -106,6 +106,15 @@ for batch = 1, 5 do
   end
   out[#out + 1] = digest
 end
+-- Where a set ends: an escaped ] and a ] that comes first do not end it.
+add('find', 'a]', '[%]]')
+add('find', 'a', '[a%]')
+add('find', 'a%', '[a%%]+')
+add('find', 'a]b', '[^]]+', 2)
+add('find', 'a', '[]')
+add('find', 'a', '[^]')
+add('find', 'a', '[a%')
+add('find', 'a]', '%f[%]]')
 return out
 `;
 const REPLY = [
@@ -154,6 +163,14 @@ const REPLY = [
   "b830f56bbe118fb8ed54aa20eb59045fe04bc2e0",
   "1c5a5a375b2dbf187fd819cdff6aaa305fcf482e",
   "d8e977ff6b179b827bd8f1e38c7dfa7bb1d486d0",
+  "true|2|2",
+  "false|malformed pattern (missing ']')",
+  "true|1|2",
+  "true|3|3",
+  "false|malformed pattern (missing ']')",
+  "false|malformed pattern (missing ']')",
+  "false|malformed pattern (missing ']')",
+  "true|2|1",
 ];
 
 for (const profile of PROFILES) {

@@ -212,6 +212,15 @@ test("maxFuel: each loop of the matcher is charged for its length", FUEL_TIMEOUT
     "back-references to one byte": "return string.find(string.rep('a', 1.2e6), '^(a)' .. string.rep('%1', 1.1e6))",
     "optional items at the end": "return string.find('', string.rep('a?', 1.1e6))",
     "short frontiers": "return string.find('a', '^a' .. string.rep('%f[%z]', 1.1e6))",
+    // A set that is never closed is read to the end of the pattern, for an error
+    // the script can catch.
+    "unclosed set": "local p = '[' .. string.rep('a', 1e6)\nfor i = 1, 12 do pcall(string.match, 'a', p) end",
+    "unclosed set, ] first":
+      "local p = '[^]' .. string.rep('a', 1e6)\nfor i = 1, 12 do pcall(string.match, 'a', p) end",
+    "unclosed set, ] escaped":
+      "local p = '[' .. string.rep('a', 1e6) .. '%]'\nfor i = 1, 12 do pcall(string.match, 'a', p) end",
+    "unclosed frontier set":
+      "local p = '%f[' .. string.rep('a', 1e6)\nfor i = 1, 12 do pcall(string.match, 'a', p) end",
   };
   for (const [name, script] of Object.entries(killed)) {
     const reply = engine.eval(script);
@@ -219,6 +228,9 @@ test("maxFuel: each loop of the matcher is charged for its length", FUEL_TIMEOUT
     assertErr(reply, FUEL_KILL);
     assertUsable(engine);
   }
+  // A closed set is charged once each time it is read: twice would be too much here.
+  const closed = "local p = '[' .. string.rep('b', 1e6) .. ']'\nfor i = 1, 7 do string.match('', p) end return 1";
+  assert.equal(engine.eval(closed), 1);
   // The same back-reference pattern, with fewer comparisons.
   const few = "local s = '(' .. string.rep('a', 5e5) .. ')'\nreturn string.find(string.rep(s, 3), '^(%b())%1%1')";
   assert.equal(engine.eval(few), 1);

@@ -11,7 +11,8 @@
  * call first (or, for a scan, right after) counts what it costs in matcher
  * steps, and every STEPS_PER_CHARGE steps charge the budget like FUEL_HOOK_STEP
  * instructions. The matcher's code is the vendored one, so its results and error
- * messages are too. string.find, match, gmatch, gfind and gsub all go through it.
+ * messages are too; only the end of a [set] is found by a copy, charged_set_end.
+ * string.find, match, gmatch, gfind and gsub all go through it.
  *
  * A plain string.find (no special characters, or plain = true) does not use the
  * matcher but lmemfind, which can take the product of the two lengths (#145). It
@@ -58,10 +59,35 @@ static void charge_steps(lua_State *L, size_t steps) {
  * short it is, or a pattern of many such items is free: this function covers the
  * first three and the next two functions the others.
  *
- * classend(), which returned `end`, has read the pattern item from `p`. */
+ * classend() or charged_set_end(), which returned `end`, has read the pattern item
+ * from `p`. */
 static const char *charged_classend(lua_State *L, const char *p, const char *end) {
   charge_steps(L, 1 + (size_t)(end - p) / BYTES_PER_STEP);
   return end;
+}
+
+/* The end of the [set] at `p`, found as classend() does it. NULL if `p` is not at a
+ * set, or if the set is never closed. classend() raises an error for the latter
+ * once it has read the rest of the pattern, and a script can catch that and go on,
+ * so the bytes are charged here. */
+static const char *charged_set_end(lua_State *L, const char *p) {
+  const char *start = p;
+  if (*p++ != '[') {
+    return NULL;
+  }
+  if (*p == '^') {
+    p++;
+  }
+  do {
+    if (*p == '\0') {
+      charge_steps(L, (size_t)(p - start) / BYTES_PER_STEP);
+      return NULL;
+    }
+    if (*(p++) == '%' && *p != '\0') {
+      p++;
+    }
+  } while (*p != ']');
+  return p + 1;
 }
 
 /* matchbalance() returned `res`: it has scanned from `s` to there, or to the end
@@ -169,7 +195,8 @@ static const char *charged_strpbrk(lua_State *L, const char *p, const char *set)
  * classend, so that charge stands for both. */
 #define classend(ms, p) HOOKED(classend, DECL_##p)(ms, p)
 #define classend_DECLARED(ms, p) classend(ms, p)
-#define classend_CALLED(ms, p) charged_classend((ms)->L, p, classend(ms, p))
+#define classend_CALLED(ms, p) \
+  charged_classend((ms)->L, p, charged_set_end((ms)->L, p) ?: classend(ms, p))
 
 #define matchbalance(ms, s, p) HOOKED(matchbalance, DECL_##p)(ms, s, p)
 #define matchbalance_DECLARED(ms, s, p) matchbalance(ms, s, p)
