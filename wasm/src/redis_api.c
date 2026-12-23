@@ -6,6 +6,7 @@
  * redis-6.2 profile's error_reply / status_reply / log / setresp / call / pcall
  * / sha1hex errors. */
 #include "../include/abi.h"
+#include "byte_buffer.h"
 #include "redis_api.h"
 #include "../../vendor/valkey/deps/fpconv/fpconv_dtoa.h"
 #include <lauxlib.h>
@@ -113,13 +114,6 @@ static int raise_api_error(lua_State *L, const char *msg) {
   return redis_raise_error(L, g_table_errors ? lua_pushfstring(L, "ERR %s", msg) : msg);
 }
 
-static void write_u32_le(uint8_t *dst, uint32_t value) {
-  dst[0] = (uint8_t)(value & 0xFF);
-  dst[1] = (uint8_t)((value >> 8) & 0xFF);
-  dst[2] = (uint8_t)((value >> 16) & 0xFF);
-  dst[3] = (uint8_t)((value >> 24) & 0xFF);
-}
-
 static uint32_t read_u32_le(const uint8_t *src) {
   return (uint32_t)src[0] | ((uint32_t)src[1] << 8) | ((uint32_t)src[2] << 16) |
          ((uint32_t)src[3] << 24);
@@ -144,60 +138,22 @@ static double read_f64_le(const uint8_t *src) {
   return d;
 }
 
-typedef struct ArgBuffer {
-  uint8_t *data;
-  size_t len;
-  size_t cap;
-} ArgBuffer;
-
-static void ab_init(ArgBuffer *ab, uint32_t count) {
-  ab->cap = 256;
-  ab->len = 0;
-  ab->data = (uint8_t *)malloc(ab->cap);
-  if (!ab->data) {
-    ab->cap = 0;
-    return;
-  }
+/* Starts an argument array with its element count. Returns 0, or -1 when out of
+ * memory. */
+static int args_init(ByteBuffer *args, uint32_t count) {
   uint8_t header[4];
   write_u32_le(header, count);
-  memcpy(ab->data, header, sizeof(header));
-  ab->len = sizeof(header);
+  bb_init(args);
+  return bb_append(args, header, sizeof(header));
 }
 
-static int ab_reserve(ArgBuffer *ab, size_t extra) {
-  size_t needed = ab->len + extra;
-  if (needed <= ab->cap) {
-    return 0;
-  }
-  size_t new_cap = ab->cap == 0 ? 256 : ab->cap;
-  while (new_cap < needed) {
-    new_cap *= 2;
-  }
-  uint8_t *next = (uint8_t *)realloc(ab->data, new_cap);
-  if (!next) {
-    return -1;
-  }
-  ab->data = next;
-  ab->cap = new_cap;
-  return 0;
-}
-
-static int ab_append(ArgBuffer *ab, const void *data, size_t len) {
-  if (ab_reserve(ab, len) != 0) {
-    return -1;
-  }
-  memcpy(ab->data + ab->len, data, len);
-  ab->len += len;
-  return 0;
-}
-
-static int ab_append_string(ArgBuffer *ab, const char *str, size_t len) {
+static int args_append_string(ByteBuffer *args, const char *str, size_t len) {
   uint8_t header[4];
   write_u32_le(header, (uint32_t)len);
-  if (ab_append(ab, header, sizeof(header)) != 0) {
+  if (bb_append(args, header, sizeof(header)) != 0) {
     return -1;
   }
-  return ab_append(ab, str, len);
+  return bb_append(args, str, len);
 }
 
 /* Redis's double2ll (src/util.c): integral values with |d| <= LLONG_MAX/2 are
@@ -255,10 +211,9 @@ static int arg_to_bytes(lua_State *L, int idx, char numbuf[NUMBER_ARG_BUF], cons
 #define ENCODE_ARGS_BAD_TYPE -1  /* an argument is not a string or number */
 #define ENCODE_ARGS_NO_MEMORY -2 /* the buffer does not fit the heap */
 
-/* Returns 0 or an ENCODE_ARGS_* failure; the caller frees ab->data either way. */
-static int encode_args(lua_State *L, int start, int argc, ArgBuffer *ab) {
-  ab_init(ab, (uint32_t)argc);
-  if (!ab->data) {
+/* Returns 0 or an ENCODE_ARGS_* failure; the caller frees args->data either way. */
+static int encode_args(lua_State *L, int start, int argc, ByteBuffer *args) {
+  if (args_init(args, (uint32_t)argc) != 0) {
     return ENCODE_ARGS_NO_MEMORY;
   }
   for (int i = 0; i < argc; i++) {
@@ -268,7 +223,7 @@ static int encode_args(lua_State *L, int start, int argc, ArgBuffer *ab) {
     if (arg_to_bytes(L, start + i, numbuf, &data, &len) != 0) {
       return ENCODE_ARGS_BAD_TYPE;
     }
-    if (ab_append_string(ab, data, len) != 0) {
+    if (args_append_string(args, data, len) != 0) {
       return ENCODE_ARGS_NO_MEMORY;
     }
   }
@@ -638,10 +593,10 @@ static int redis_call_common(lua_State *L, int raise_on_error) {
   if (argc == 0) {
     return no_command_args(L, raise_on_error);
   }
-  ArgBuffer ab;
-  int rc = encode_args(L, 1, argc, &ab);
+  ByteBuffer args;
+  int rc = encode_args(L, 1, argc, &args);
   if (rc != 0) {
-    free(ab.data);
+    free(args.data);
     if (rc == ENCODE_ARGS_NO_MEMORY) {
       /* What Lua's own memory error leaves the script with: this string,
        * without an ERR code, raised by redis.pcall too (#106). Lua keeps it
@@ -652,10 +607,12 @@ static int redis_call_common(lua_State *L, int raise_on_error) {
     return bad_command_args(L, raise_on_error);
   }
   record_caller(L);
-  PtrLen reply = raise_on_error ? host_redis_call((uint32_t)(uintptr_t)ab.data, (uint32_t)ab.len)
-                                : host_redis_pcall((uint32_t)(uintptr_t)ab.data, (uint32_t)ab.len);
+  uint32_t args_ptr = (uint32_t)(uintptr_t)args.data;
+  uint32_t args_len = (uint32_t)args.len;
+  PtrLen reply = raise_on_error ? host_redis_call(args_ptr, args_len)
+                                : host_redis_pcall(args_ptr, args_len);
   clear_caller();
-  free(ab.data);
+  free(args.data);
   if (reply.ptr == 0 || reply.len == 0) {
     return raise_api_error(L, "empty reply from host");
   }
@@ -968,9 +925,8 @@ static int l_noop(lua_State *L) {
  * encode_args: a function of the redis table such as set_repl counts its
  * arguments and accepts any value (Redis reads them with lua_gettop and
  * lua_tonumber), so what to reject is up to the host. Raises nothing. */
-static int encode_prop_args(lua_State *L, int argc, ArgBuffer *ab) {
-  ab_init(ab, (uint32_t)argc);
-  if (!ab->data) {
+static int encode_prop_args(lua_State *L, int argc, ByteBuffer *args) {
+  if (args_init(args, (uint32_t)argc) != 0) {
     return -1;
   }
   for (int i = 1; i <= argc; i++) {
@@ -980,20 +936,20 @@ static int encode_prop_args(lua_State *L, int argc, ArgBuffer *ab) {
                     : type == LUA_TNUMBER  ? PROP_VTYPE_NUMBER
                     : type == LUA_TSTRING  ? PROP_VTYPE_STRING
                                            : PROP_VTYPE_OTHER;
-    int rc = ab_append(ab, &vtype, 1);
+    int rc = bb_append(args, &vtype, 1);
     if (rc == 0 && vtype == PROP_VTYPE_BOOL) {
       uint8_t value = (uint8_t)lua_toboolean(L, i);
-      rc = ab_append(ab, &value, 1);
+      rc = bb_append(args, &value, 1);
     } else if (rc == 0 && vtype == PROP_VTYPE_NUMBER) {
       double value = (double)lua_tonumber(L, i);
-      rc = ab_append(ab, &value, sizeof(value)); /* wasm is little-endian */
+      rc = bb_append(args, &value, sizeof(value)); /* wasm is little-endian */
     } else if (rc == 0 && vtype == PROP_VTYPE_STRING) {
       size_t len = 0;
       const char *value = lua_tolstring(L, i, &len);
-      rc = ab_append_string(ab, value, len);
+      rc = args_append_string(args, value, len);
     } else if (rc == 0 && vtype == PROP_VTYPE_OTHER) {
       const char *name = lua_typename(L, type);
-      rc = ab_append_string(ab, name, strlen(name));
+      rc = args_append_string(args, name, strlen(name));
     }
     if (rc != 0) {
       return -1;
@@ -1009,16 +965,16 @@ static int encode_prop_args(lua_State *L, int argc, ArgBuffer *ab) {
  * is converted like a redis.pcall reply, so an error inside an array stays a
  * table. */
 static int l_host_prop(lua_State *L) {
-  ArgBuffer ab;
-  if (encode_prop_args(L, lua_gettop(L), &ab) != 0) {
-    free(ab.data);
+  ByteBuffer args;
+  if (encode_prop_args(L, lua_gettop(L), &args) != 0) {
+    free(args.data);
     return raise_api_error(L, "not enough memory");
   }
   uint32_t id = (uint32_t)lua_tonumber(L, lua_upvalueindex(2));
   record_caller(L);
-  PtrLen reply = host_redis_prop_call(id, (uint32_t)(uintptr_t)ab.data, (uint32_t)ab.len);
+  PtrLen reply = host_redis_prop_call(id, (uint32_t)(uintptr_t)args.data, (uint32_t)args.len);
   clear_caller();
-  free(ab.data);
+  free(args.data);
   if (reply.ptr == 0) {
     return reply.len == 0 ? 0 : raise_api_error(L, "host callback failed");
   }
