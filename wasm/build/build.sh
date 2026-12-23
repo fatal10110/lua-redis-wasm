@@ -52,6 +52,10 @@ MODULE_FILES="$MODULE_FILES $ROOT_DIR/vendor/valkey/deps/fpconv/fpconv_dtoa.c" #
 # data.
 STACK_FLAGS="-sSTACK_SIZE=2097152 -Wl,--stack-first"
 
+# script_cache.c keeps compiled scripts at the end of the memory, which malloc
+# takes last, and has to know when it does.
+HEAP_FLAGS="-Wl,--wrap=sbrk"
+
 emcc -O2 -DENABLE_CJSON_GLOBAL \
   --js-library "$SRC_DIR/library_host.js" \
   -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web,worker,node -sNO_EXIT_RUNTIME=1 -sSTRICT=1 \
@@ -59,10 +63,10 @@ emcc -O2 -DENABLE_CJSON_GLOBAL \
   -sEXPORTED_RUNTIME_METHODS="['HEAPU8']" \
   -sINCOMING_MODULE_JS_API="['locateFile','instantiateWasm']" \
   -sINITIAL_MEMORY=67108864 -sMAXIMUM_MEMORY=67108864 -sABORTING_MALLOC=0 \
-  $STACK_FLAGS \
+  $STACK_FLAGS $HEAP_FLAGS \
   -sEXPORTED_FUNCTIONS="['_abi_version','_init','_reset','_close_vm','_eval','_eval_with_args','_compile','_script_flags','_alloc','_free_mem','_set_limits','_set_compat','_current_call_source','_current_call_line']" \
   -I"$ROOT_DIR/wasm/include" -I"$LUA_SRC_DIR" -I"$LUA_DEPS" -I"$VALKEY_SRC" \
-  "$SRC_DIR/runtime.c" "$SRC_DIR/redis_api.c" "$SRC_DIR/redis_math.c" "$SRC_DIR/shebang.c" "$SRC_DIR/byte_buffer.c" "$SRC_DIR/lua_cmsgpack_checked.c" \
+  "$SRC_DIR/runtime.c" "$SRC_DIR/redis_api.c" "$SRC_DIR/redis_math.c" "$SRC_DIR/shebang.c" "$SRC_DIR/script_cache.c" "$SRC_DIR/byte_buffer.c" "$SRC_DIR/lua_cmsgpack_checked.c" \
   "$SRC_DIR/lua_cjson_checked.c" "$SRC_DIR/lua_string_checked.c" \
   "$VALKEY_SRC/rand.c" $CORE_FILES $LIB_FILES $MODULE_FILES \
   -o "$OUT_DIR/redis_lua.mjs"

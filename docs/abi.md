@@ -217,8 +217,10 @@ The WASM module exports the following functions:
   - Compiles a Lua script buffer without running it (`LuaEngine.compile()`,
     for a host's `SCRIPT LOAD`). Returns an encoded null (0x00) when it
     compiles, else the script error `eval` would give for it (0x06 with
-    `SCRIPT_ERROR_COMPILE`). The compiled function is dropped: no script code
-    runs, no fuel is charged, KEYS/ARGV and the Lua stack are untouched. Like
+    `SCRIPT_ERROR_COMPILE`). The compiled script is kept in the engine's script
+    cache, as `eval` does, so a later `eval` of the same bytes does not parse it
+    again (see [limits.md](limits.md#script-cache)). No script code runs, no
+    fuel is charged, KEYS/ARGV and the Lua stack are untouched. Like
     `eval`, it replies with a plain error (0x05) for a bad shebang line
     (`ERR Unexpected flag in script shebang: x`), while an eval is active
     (`ERR nested eval is not supported: a script is already running`) or when
