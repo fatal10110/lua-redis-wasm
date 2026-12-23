@@ -149,6 +149,8 @@ export function decodeArgs(buf: Buffer): Buffer[] {
     if (offset + argLen > buf.length) {
       throw new Error("ERR invalid argument encoding");
     }
+    // A copy, not a view: a view's `.buffer` is the whole argument array, which
+    // the host would reach through it and keep alive by keeping one argument.
     out.push(Buffer.from(buf.subarray(offset, offset + argLen)));
     offset += argLen;
   }

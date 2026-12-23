@@ -73,7 +73,7 @@ test("load() rejects on truncated wasm bytes instead of hanging", async () => {
   const wasm = await readWasm();
   const truncated = wasm.slice(0, Math.floor(wasm.length / 2));
   await assert.rejects(settleWithin(load({ wasmBytes: truncated })), (err: Error) => {
-    assert.match(err.message, /Failed to instantiate redis_lua\.wasm/);
+    assert.match(err.message, /Failed to compile redis_lua\.wasm/);
     assert.ok(err.cause instanceof WebAssembly.CompileError);
     return true;
   });
@@ -82,7 +82,7 @@ test("load() rejects on truncated wasm bytes instead of hanging", async () => {
 test("load() rejects on non-wasm bytes", async () => {
   const garbage = new Uint8Array([0xde, 0xad, 0xbe, 0xef, 0x00, 0x01, 0x02, 0x03]);
   await assert.rejects(settleWithin(load({ wasmBytes: garbage })), (err: Error) => {
-    assert.match(err.message, /Failed to instantiate redis_lua\.wasm/);
+    assert.match(err.message, /Failed to compile redis_lua\.wasm/);
     assert.ok(err.cause instanceof WebAssembly.CompileError);
     return true;
   });
@@ -95,6 +95,25 @@ test("load() rejects on an unresolvable import instead of hanging", async () => 
     assert.ok(err.cause instanceof WebAssembly.LinkError);
     return true;
   });
+});
+
+test("invalid redisProps are rejected before the wasm is compiled or instantiated", async (t) => {
+  // A fresh copy of the bytes, so the compiled module cannot be cached yet.
+  const wasmBytes = await readWasm();
+  const compile = t.mock.method(WebAssembly, "compile");
+  const instantiate = t.mock.method(WebAssembly, "instantiate");
+  const redisProps = { f: { call: 1 as never } };
+  const invalid = (err: unknown) =>
+    err instanceof TypeError && err.message === 'redisProps["f"].call must be a function';
+
+  await assert.rejects(settleWithin(load({ wasmBytes, redisProps })), invalid);
+  await assert.rejects(settleWithin(LuaEngine.createStandalone({ wasmBytes, redisProps })), invalid);
+  assert.equal(compile.mock.callCount(), 0);
+  assert.equal(instantiate.mock.callCount(), 0);
+
+  await settleWithin(load({ wasmBytes }));
+  assert.equal(compile.mock.callCount(), 1, "the counter must see a real load");
+  assert.equal(instantiate.mock.callCount(), 1);
 });
 
 test("load() still succeeds with the real wasm bytes", async () => {

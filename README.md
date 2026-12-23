@@ -580,7 +580,7 @@ enables it) has only `os.clock`, and scripts cannot create or change globals.
 
 | Feature | Status |
 |---|---|
-| Redis version target | 7.x by default; Redis 6.2–8.0 and Valkey 8.0–9.0 via `profile` |
+| Redis version target | `valkey-8.0` behavior by default, with Redis wording in some errors; Redis 6.2–8.0 and Valkey 8.0–9.0 via `profile` |
 | Lua version | 5.1 |
 | Binary-safe strings | Yes |
 | `redis.call` / `redis.pcall` | Yes |
@@ -614,7 +614,6 @@ The full list, with what to do for each item, is in the
 - [Resource limits](docs/limits.md): fuel, memory, stack and nesting limits
 - [Compatibility](docs/compat.md): profiles, sandbox rules, per-version wording
 - [Binary ABI](docs/abi.md): the WebAssembly interface, for contributors
-- [Limits and compatibility summary](docs/limits-compat.md)
 
 ## Building from source
 

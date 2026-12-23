@@ -18,7 +18,6 @@ const nodeExternal = [
   "node:fs/promises",
   "node:path",
   "node:url",
-  "node:crypto",
   ...assetExternal,
 ];
 

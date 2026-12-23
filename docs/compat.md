@@ -1,7 +1,8 @@
-# Redis 7 Lua Compatibility Scope
+# Redis Lua Compatibility Scope
 
 ## Target
-- Redis version: 7.x by default; Redis 6.2–8.0 and Valkey 8.0–9.0 through
+- Redis version: the `valkey-8.0` behavior by default, with Redis wording in some
+  errors; Redis 6.2–8.0 and Valkey 8.0–9.0 through
   [compatibility profiles](#compatibility-profiles)
 - Lua version: 5.1 (from the vendored Valkey 8.0.11 sources)
 - Host: Node.js and browsers
@@ -22,8 +23,9 @@
 - `bit`
 
 ## Exclusions
-- Debug helpers: `redis.debug`, `redis.breakpoint`.
+- Debug and REPL helpers: `redis.debug`, `redis.breakpoint`.
 - Redis function library helpers: `redis.register_function` and related APIs.
+- The Redis Modules API (not yet supported).
 - Any OS, IO, or time-dependent Lua libraries (the `os` library, where a
   profile enables it, is sandboxed to `os.clock` as in Redis).
 
@@ -278,4 +280,4 @@ older versions differ.
 - All input and output are binary-safe (no UTF-16 string assumptions).
 - Error messages and type coercion follow Redis 7 rules.
 - RESP3 booleans, doubles, maps, sets, big numbers, and verbatim strings are
-  supported for Lua returns and host replies.
+  supported for Lua returns and host replies. RESP3 push is not a Lua return type.

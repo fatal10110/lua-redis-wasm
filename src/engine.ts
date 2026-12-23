@@ -1,7 +1,7 @@
 /**
  * @fileoverview Main API for executing Redis Lua scripts in WebAssembly.
  *
- * This module provides the primary API for the redis-lua-wasm package:
+ * This module provides the primary API for the lua-redis-wasm package:
  * - `LuaEngine` - Executes Lua scripts; created with `LuaEngine.create()` or
  *   `LuaEngine.createStandalone()`
  * - `LuaWasmEngine` - Deprecated alias of `LuaEngine`
@@ -1410,6 +1410,9 @@ export async function load(options: LoadOptions = {}): Promise<LuaWasmModule> {
   validateLimits(options.limits);
   validateChoice("profile", options.profile, COMPAT_PROFILES);
   validateCompat(options.compat);
+  // Encoded (and so validated) before the WASM binary is loaded, to fail fast.
+  const propFunctions: RedisPropHandler[] = [];
+  const encodedProps = encodeRedisProps(options.redisProps, propFunctions);
 
   // Mutable handlers - these will be set by wireHostCallbacks/wireStandaloneCallbacks
   const handlers: MutableHandlers = idleHandlers();
@@ -1451,15 +1454,11 @@ export async function load(options: LoadOptions = {}): Promise<LuaWasmModule> {
       ),
   };
 
-  ({ exports } = await loadModule(options, hostImports));
+  exports = await loadModule(options, hostImports);
 
-  // Wire the props handlers now that we have real exports + the encoded blob.
+  // Wire the props handlers now that we have real exports.
   // They belong to the module, not the host: a standalone engine has them too.
-  const propFunctions: RedisPropHandler[] = [];
-  handlers.props = makePropsHandler(
-    exports,
-    encodeRedisProps(options.redisProps, propFunctions),
-  );
+  handlers.props = makePropsHandler(exports, encodedProps);
   handlers.propCall = (id: number, args: RedisPropArg[]): ReplyValue | void =>
     withCallContext(exports, "redisProps", (ctx) => propFunctions[id](args, ctx));
 
