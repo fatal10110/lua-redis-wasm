@@ -1,14 +1,18 @@
-# Resource Limits
+# Resource limits
 
-This page is the detailed reference behind the README's
-[Limit script runtime and size](../README.md#limit-script-runtime-and-size)
-section.
+What stops a script that runs too long or grows too large. The README's
+[Limit script runtime and size](../README.md#limit-script-runtime-and-size) section is the
+short version.
+
+- [Configurable limits](#configurable-limits): `maxFuel`, `maxReplyBytes`, `maxArgBytes`
+- [Execution limits (fuel)](#execution-limits-fuel): what costs fuel, and how much
+- [Limit wall-clock time](#limit-wall-clock-time) with a `Worker`
+- [Memory](#memory), [script cache](#script-cache) and [stack limits](#stack-limits)
 
 ## Configurable limits
 
-Pass `limits` to `LuaEngine.create` / `LuaEngine.createStandalone` (or to the
-deprecated `load()`).
-All limits are enforced by the WASM runtime.
+Pass `limits` to `LuaEngine.create` or `LuaEngine.createStandalone`. They apply to every
+script the engine runs, and `reset()` keeps them.
 
 | Limit | Default | Meaning | On overflow |
 |---|---|---|---|
@@ -32,55 +36,62 @@ All limits are enforced by the WASM runtime.
   each key and argument. A larger KEYS/ARGV fails without running the script.
 
 ## Execution limits (fuel)
-- `maxFuel` is a deterministic budget of Lua VM instructions, charged in steps
-  of 1000, not Redis's wall-clock `lua-time-limit` / `busy-reply-threshold`. The
-  engine runs one script synchronously, so there is no `BUSY` reply,
-  `SCRIPT KILL` or `SHUTDOWN NOSAVE`, and time spent in host callbacks or inside
-  C functions other than for matching and searching is not charged (see
-  [Limit wall-clock time](#limit-wall-clock-time)).
-- Each evaluation starts with the full budget.
-- A script that spends the budget aborts with
-  code `ERR` and `err` `Script killed by fuel limit`, plus the usual `meta`
-  (`line`, `sha`), where a killed Redis script reports
-  `ERR Script killed by user with SCRIPT KILL...`.
-- Like a Redis `SCRIPT KILL`, it cannot be caught: after a `pcall`/`xpcall`
-  catches it, it is raised again at the next instruction until it escapes the
-  script. No `xpcall` message handler runs for it, and a kill inside a
-  coroutine stops the whole script.
-- Every coroutine costs at least 1000 instructions: `coroutine.create` and
-  `coroutine.wrap` charge 1000 up front, and the coroutine is charged another
-  1000 after every 1000 it runs. Work spread over many short coroutines is
-  therefore bounded by the budget too; the default one allows just under 10,000
-  coroutines per evaluation.
-- Pattern matching costs fuel for the work it does, so a pattern that backtracks
-  heavily, such as `('a*'):rep(20) .. 'b'`, is killed like an endless loop. This
-  covers `string.find` with a pattern, `string.match`, `string.gmatch` (and its
-  alias `gfind`) and `string.gsub`. Ten steps of the matcher cost one
-  instruction, charged 1000 instructions at a time; a step is an attempt to match
-  the rest of the pattern, a pattern item read, or a character compared with an
-  item. Long `[sets]`, `%b()` and `gsub` replacement strings add steps for their
-  length, and back-references (`%1`) for the bytes that are equal.
-- An ordinary pattern costs about 0.1 to 1.5 instructions per byte of the subject:
-  on 1.1 MB of text, `s:gsub('%s+', ' ')` costs 391,000 and
-  `s:gmatch('(%w+)=(%w+)')` with its loop 1,365,000. A script that runs patterns
-  over many megabytes may need a higher `maxFuel`.
-- A plain `string.find` (`plain` set to `true`, or no special characters in the
-  pattern) costs fuel in the same steps: one for each place where the first
-  character of the searched string is found, and one for every 8 bytes passed over
-  or found equal. An ordinary search costs about 0.01 to 0.1 instructions per
-  byte of the subject; one that compares long equal parts again and again, such as
-  looking for `('a'):rep(1e5) .. 'b'` in `('a'):rep(2e5)`, is killed.
-- Without `plain`, `string.find` first reads the pattern up to its first special
-  character, which costs one step for every 8 bytes.
+
+`maxFuel` is the number of Lua instructions a script may spend. Every run starts with the
+full budget. A script that spends it is aborted with code `ERR`, `err`
+`Script killed by fuel limit` and the usual [`meta`](errors.md#meta).
+
+The kill cannot be caught: it is raised again after every `pcall` or `xpcall` until the
+script ends, and one inside a coroutine stops the whole script.
+
+### What costs fuel
+
+| Work | Cost in instructions |
+|---|---|
+| A Lua instruction | 1, charged 1000 at a time |
+| A coroutine | 1000 when it is created (`coroutine.create`, `coroutine.wrap`), and 1000 for every 1000 it runs |
+| Pattern matching: `string.find`, `match`, `gmatch`, `gfind`, `gsub` | about 0.1 to 1.5 per byte of text for an ordinary pattern |
+| A plain `string.find` | about 0.01 to 0.1 per byte of text |
+| Your host callbacks, and other C functions such as `string.reverse` | only the call itself |
+
+For example, on the 1.1 MB of `('id=1 '):rep(220000)`, `s:gsub('%s+', ' ')` costs about
+396,000 instructions, and an empty loop over `s:gmatch('(%w+)=(%w+)')` about 660,000. The
+default budget allows about 9,900 short coroutines.
+
+**Choosing a value.** The default of 10,000,000 is enough for most scripts. Raise it for a
+script you trust that is stopped, for example one that runs patterns over many megabytes.
+
+### How matching is charged
+
+You need this only to work out why a pattern is expensive. Ten steps of the matcher cost
+one instruction, charged 1000 instructions at a time. A step is:
+
+- an attempt to match the rest of the pattern, a pattern item read, or a character compared
+  with an item;
+- 8 bytes of a long `[set]`, of the text a `%b()` runs over, of a `gsub` replacement string,
+  or of the equal bytes a back-reference (`%1`) finds;
+- in a plain search, a place where the first character is found, or 8 bytes passed over or
+  found equal.
+
+So a pattern that backtracks heavily, such as `('a*'):rep(20) .. 'b'`, is stopped like an
+endless loop, and so is a plain search that compares long equal parts again and again, such
+as looking for `('a'):rep(1e5) .. 'b'` in `('a'):rep(2e5)`. A search is plain when `plain`
+is `true` or the pattern has no special characters. Without `plain`, looking for them costs
+one step for every 8 bytes of the pattern.
+
+### Compared with Redis
+
+Redis limits time (`busy-reply-threshold`, before 7.0 `lua-time-limit`), the engine counts
+work, so a script always stops at the same point. There is no `BUSY` reply, `SCRIPT KILL`
+or `SHUTDOWN NOSAVE`, because the engine runs one script at a time and returns when it has
+ended.
 
 ## Limit wall-clock time
-`maxFuel` does not bound time. These are not charged:
-- host callbacks;
-- C functions, except for the matching and searching done by `string.find`,
-  `match`, `gmatch` and `gsub`. Copying a result is not charged, also when `gsub`
-  does it. Many C functions take time in proportion to the data they handle, so a
-  loop that calls one on a long string can run for hours within the default
-  budget: each call costs a few instructions, whatever the length.
+`maxFuel` does not limit time. Host callbacks are not charged, and neither are C functions
+other than the matching and searching above. Many C functions take time in proportion to
+the data they handle, so a loop that calls one on a long string can run for hours within
+the default budget: each call costs a few instructions, whatever the length. Copying a
+result is not charged either, also when `gsub` does it.
 
 The engine runs on the calling thread and cannot be interrupted from it, so a
 timer in that thread does not fire while a script runs. For a hard deadline, run
@@ -206,8 +217,3 @@ Reply nesting:
   error reply carrying `Maximum call stack size exceeded` (raised by
   `redis.call`, returned by `redis.pcall`), not as `ERR reached lua stack
   limit`. Keep host replies shallow.
-
-## Safety Notes
-- Limits are enforced consistently across all entrypoints.
-- Limits are set when the module is loaded and apply to the engine created
-  from it; `reset()` keeps them.

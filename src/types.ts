@@ -14,11 +14,11 @@
  * engine composes NO user-facing prose; it classifies the error and lets the
  * host pick the wording (which for these is Redis-version-specific).
  *
- * - `line` (1-based, in the script unless `source` is present) and `sha` (the
- *   script's SHA1, already computed by the engine) are always present.
- * - `source` is the Lua chunk `line` is in, present only when that is not the
- *   script (`@user_script`). The one value is `@err_handler_def`, in the Redis
- *   6.2 error model (`redis-6.2`, or `compat.tableErrors: false`): Redis 6.2's
+ * - `line` (1-based) and `sha` (the script's SHA1, already computed by the
+ *   engine) are always present. For an error in code loaded with `loadstring`,
+ *   `line` is the line in that code, and nothing marks it.
+ * - `source` is present in one case: `@err_handler_def`, in the Redis 6.2 error
+ *   model (`redis-6.2`, or `compat.tableErrors: false`): Redis 6.2's
  *   error handler fails on an error value that is not a string or number
  *   (`error()`, `error({err='x'})`), and `err` and `line` are that failure's.
  *   Redis 6.2 sends every script error as `-ERR Error running script (call to
@@ -38,7 +38,8 @@
  *   exact message of an engine error raised earlier in the same eval, which
  *   cannot be told apart from rethrowing it (see `SCRIPT_ERROR_ENGINE` in
  *   docs/abi.md). `kind` is an opaque machine tag the host maps to wording;
- *   `name` is the variable involved, raw (it may contain CR/LF or NUL bytes).
+ *   `name` is the variable involved, decoded as UTF-8 (it may contain CR, LF or
+ *   NUL).
  *   The reply's `err` carries the bare `kind`. A script that catches the error
  *   sees Redis's message, not the kind; rethrown unchanged (`error(e, 0)`, or
  *   the error table itself with its `err` untouched) it keeps its `kind`,
@@ -492,7 +493,7 @@ export type LoadOptions = {
   /** Optional resource limits. */
   limits?: EngineLimits;
 
-  /** Optional host-injected `redis.*` props (constants and simple stubs). */
+  /** Optional members to add to the `redis` table: constants, stubs and host functions. */
   redisProps?: RedisProps;
 
   /**

@@ -1,17 +1,20 @@
-# Host Interface Contract
+# Host interface
 
-This document describes the callbacks a host implements for the engine. The
-README's [Connect `redis.call` to your data](../README.md#connect-rediscall-to-your-data)
+The callbacks your application gives the engine, and how to build `EVALSHA`,
+`SCRIPT LOAD` and script flags with it. The README's
+[Connect `redis.call` to your data](../README.md#connect-rediscall-to-your-data)
 section is the short version.
 
-## Overview
-- The engine calls host functions to implement `redis.call`, `redis.pcall`,
-  `redis.log` and (optionally) to report `redis.setresp`.
-- All arguments are binary-safe and passed as `Buffer` values.
-- Replies must be shaped as Redis-compatible reply values (`ReplyValue`).
-- Host callbacks run synchronously, inside the running script.
-- `redisProps` can add host functions to the `redis` table (see
-  [Host functions on the `redis` table](#host-functions-on-the-redis-table)).
+- [RedisHost](#redishost): [`redisCall`](#rediscall), [`redisPcall`](#redispcall),
+  [call context](#call-context), [`log`](#log), [`onSetResp`](#onsetresp)
+- [Host callback failures](#host-callback-failures) and
+  [nested evaluation](#nested-evaluation)
+- [Host functions on the `redis` table](#host-functions-on-the-redis-table)
+- [SCRIPT LOAD and compile](#script-load-and-compile) and [script flags](#script-flags)
+- [ReplyValue](#replyvalue) and [binary safety](#binary-safety)
+
+In short: callbacks run synchronously, inside the running script. Arguments arrive as
+`Buffer`s, and replies are [`ReplyValue`](#replyvalue)s.
 
 ## RedisHost
 
@@ -32,14 +35,9 @@ export type RedisHost = {
 };
 ```
 
-`LuaEngine.create` and the deprecated `module.create` check the host first: they
-throw a `TypeError` that names the problem when it is missing, when `redisCall`,
-`redisPcall` or `log` is not a function, or when `onSetResp` is set and is not
-one (`host.redisPcall must be a function, got undefined`). The module is not used
-up by that, so `create` can be called again.
-
-The host reply ABI supports RESP2 replies plus RESP3 booleans, doubles, maps,
-sets, big numbers, and verbatim strings. Push replies are not representable.
+`LuaEngine.create` checks the host. It throws a `TypeError` that names the problem when
+the host is missing, when `redisCall`, `redisPcall` or `log` is not a function, or when
+`onSetResp` is set and is not one (`host.redisPcall must be a function, got undefined`).
 
 ### redisCall
 - Invoked for `redis.call(...)`.
@@ -47,23 +45,22 @@ sets, big numbers, and verbatim strings. Push replies are not representable.
 - Returns a `ReplyValue`. To fail the command, return `{ err, code? }` or
   throw. `redis.call` raises the error in the script (see
   [errors.md](errors.md#errors-inside-the-script)).
-- A thrown exception becomes an error reply carrying its message. When the
-  message does not start with an uppercase error code, the generic `ERR` code
-  is added (`throw new Error("oops")` → `ERR oops`, like Redis's
-  `addReplyError`). A returned `{ err }` reply is passed on as is.
+- A thrown exception becomes an error reply carrying its message. When the message does
+  not start with an uppercase error code, `ERR` is added (`throw new Error("oops")` →
+  `ERR oops`).
+- A returned `{ err }` should include its code. In the Redis 7 error model `ERR` is added
+  only to a single word (`oops` → `ERR oops`, but `oops something` stays); with
+  `redis-6.2` nothing is added.
 - `args` is never empty. A `redis.call()` / `redis.pcall()` without arguments
   does not reach the host: the engine raises (or, for `redis.pcall`, returns)
   the server's `Please specify at least one argument ...` error, worded by the
   profile (see [compat.md](compat.md)).
 
-Number arguments are formatted like Redis 7.2.5+ and Valkey (`luaArgsToRedisArgv`),
-not with Lua's lossy `%.14g`: integral values up to 2^62 in magnitude as plain
-integers (`1e15` → `1000000000000000`, `-0.0` → `0`), everything else in the
-shortest round-trip form (`0.1+0.2` → `0.30000000000000004`, `1e300` → `1e+300`,
-`1/0` → `inf`, `0/0` → `nan` or `-nan`). The `redis-6.2` and `redis-7.0` profiles
-use `%.17g` as those versions do (`3.3` → `3.2999999999999998`), and
-`compat.numberArgFormat` selects a format directly, including the one of Redis
-7.2.0–7.2.4 (`1e15` → `1e+15`). See [compat.md](compat.md#number-arguments).
+A Lua number in `args` is formatted as the profile's version does it. By default an integer
+is plain (`1e15` → `1000000000000000`) and any other number is the shortest text that reads
+back the same (`0.1+0.2` → `0.30000000000000004`). The `redis-6.2` and `redis-7.0` profiles
+send more digits (`3.3` → `3.2999999999999998`). [compat.md](compat.md#number-arguments) has
+the table, and `compat.numberArgFormat` selects a format directly.
 
 ### redisPcall
 - Invoked for `redis.pcall(...)`.
@@ -72,12 +69,16 @@ use `%.17g` as those versions do (`3.3` → `3.2999999999999998`), and
   Redis. A throw is still caught and returned to the script as an error table.
 
 ### Call context
-Both handlers, and `redisProps` host functions, receive `ctx: { source, line }`,
-the caller of `redis.call`/`redis.pcall` or of the function, exactly as Redis
-6.2's `luaPushError` sees it (stack level 1): `source` (a `Buffer`) is
-`"@user_script"` for the script, the chunk for `loadstring` code, or `"=[C]"`
-(line `-1`) for a C caller such as `pcall(redis.pcall, ...)`. `source` is empty
-when unknown.
+Both handlers, and `redisProps` host functions, receive `ctx: { source, line }`: the
+place in Lua that called `redis.call`, `redis.pcall` or the function, as Redis 6.2
+determines it.
+
+| Caller | `source` (a `Buffer`) | `line` |
+|---|---|---|
+| the script | `@user_script` | the line |
+| code from `loadstring` | that code's chunk name | the line |
+| a C function, as in `pcall(redis.pcall, ...)` | `=[C]` | `-1` |
+| unknown | empty | `0` |
 
 Use it to emit Redis 6.2's pcall error prefix, keeping `source` as bytes (a
 template literal would UTF-8-decode it):
@@ -96,8 +97,8 @@ delegating between handlers, pass `ctx` along (`this.redisCall(args, ctx)`).
   `redis.LOG_VERBOSE` 1, `redis.LOG_NOTICE` 2, `redis.LOG_WARNING` 3), truncated
   to an integer, which must be 0..3.
 - As in Redis, every argument after the level is joined with a space into
-  `message` (a binary-safe `Buffer`). Arguments `lua_tolstring` cannot convert
-  (nil, booleans, tables) are skipped and get no separator of their own.
+  `message` (a binary-safe `Buffer`). Arguments that are not strings or numbers
+  (nil, booleans, tables) are skipped.
 - The handler receives every message; filtering by verbosity is up to the
   host.
 - Argument errors are raised in the script (default wording):
@@ -111,9 +112,9 @@ delegating between handlers, pass `ctx` along (`this.redisCall(args, ctx)`).
 ### onSetResp
 - Optional. Invoked when the script calls `redis.setresp(n)` with the new
   version (`2` or `3`).
-- The WASM encoder flips its own RESP mode regardless; this hook only lets the
-  host mirror the protocol when choosing reply shapes for
-  `redisCall`/`redisPcall`.
+- The engine converts the script's own values for the new version by itself. This
+  callback only lets your host return the matching reply shapes from `redisCall` and
+  `redisPcall`.
 - Fires after validation, so it only ever receives `2` or `3`.
 - Every script starts in RESP2, as in Redis. When a script leaves the engine in
   RESP3 (also by failing), the host gets `onSetResp(2)` when the next `eval` or
@@ -224,9 +225,8 @@ const engine = await LuaEngine.create({
 - A malformed reply is raised the same way, with the encoder's message. A promise
   is a malformed reply: the function must be synchronous.
 - [Nested evaluation](#nested-evaluation) applies here too.
-- The functions belong to the module, not to `RedisHost`: they also work in a
-  standalone engine, and stay after `engine.reset()`. They are read once, when
-  the module is loaded.
+- The functions are not part of `RedisHost`: they also work in a standalone engine, and
+  stay after `engine.reset()`. They are read once, when the engine is created.
 
 ## SCRIPT LOAD and compile
 

@@ -1,121 +1,158 @@
 # Errors
 
-This page is the detailed reference behind the README's
-[Handle errors](../README.md#handle-errors) section. It covers what the host
-receives when a script fails, how scripts see errors, and what `eval` throws.
+What your host receives when a script fails, how to write it to a client, how scripts see
+errors, and what `eval` throws. The README's
+[Handle errors](../README.md#handle-errors) section is the short version.
+
+- [Error replies](#error-replies): `err`, `code` and `meta`
+- [Write the error a server sends](#write-the-error-a-server-sends): complete functions for
+  Redis 7, Valkey and Redis 6.2
+- [Compile errors](#compile-errors), [shebang errors](#shebang-errors) and
+  [error values Redis 6.2 cannot report](#error-values-redis-62-cannot-report)
+- [Errors inside the script](#errors-inside-the-script)
+- [Exceptions thrown by the engine](#exceptions-thrown-by-the-engine)
 
 ## Error replies
 
-`eval` / `evalWithArgs` do not throw when a script fails. They return an error
-reply:
+`eval` and `evalWithArgs` do not throw when a script fails. They return an error reply:
 
 ```ts
 { err: Buffer; code?: Buffer; meta?: ReplyErrorMeta }
 ```
 
-- A script that **aborts** (an uncaught `error(...)`, a runtime error, a
-  `redis.call` error that propagates, the fuel-limit kill) or does not compile
-  (see [Compile errors](#compile-errors)) returns an error reply with `meta`.
-- A script with a bad `#!lua` line does not run either, but its error has no
-  `meta` (see [Shebang errors](#shebang-errors)).
-- An error **value** the script returns (`return redis.pcall(...)`,
-  `return redis.error_reply('x')`) is passed through untouched, with no `meta`,
-  as in Redis.
+| What happened | `err` and `code` | `meta` |
+|---|---|---|
+| The script was aborted: `error(...)`, a runtime error, an uncaught `redis.call` error, no memory left | the message and its code | `line`, `sha` |
+| The fuel limit stopped the script | `Script killed by fuel limit`, `ERR` | `line`, `sha` |
+| The script read an undefined global | `global-read`, `ERR` | `kind`, `name`, `line`, `sha` |
+| A `redis.call` argument was not a string or number | `command-arg-type`, `ERR` | `kind`, `line`, `sha` |
+| The script is not valid Lua | Lua's message, `ERR` | `kind` (`compile`), `line`, `sha` |
+| The `#!lua` line is bad | the server's message, `ERR` | none |
+| The engine could not start the script: `maxArgBytes` exceeded, no memory left to build `KEYS` and `ARGV` (larger ones [throw](#exceptions-thrown-by-the-engine)), a [nested evaluation](host-interface.md#nested-evaluation), no Lua VM after a failed `reset()` | the reason, `ERR` | none |
+| The engine could not return the script's result: `maxReplyBytes` exceeded, nested deeper than 1000 levels, too large for the heap | the reason, `ERR` | none |
+| The script returned an error: `return redis.pcall(...)`, `return redis.error_reply('x')` | the returned error, unchanged | none |
 
-The engine composes no user-facing wording of its own for engine errors; it
-classifies them and lets the host render them (see [`meta`](#meta)).
+Return messages with their code from `redisCall` and `redisPcall`, such as
+`ERR unknown command 'x'`. Do not add the line and the SHA1 of the script: they are added
+when the error is written.
 
 ### `code` and `err`
 
-On the wire Redis sends `-<code> <message>`. The engine splits the leading
-uppercase token (`[A-Z][A-Z0-9]*`) into `code`; write `-<code> <err>`, or
-`-<err>` when `code` is absent.
+Redis sends an error as `-<code> <message>`. The engine splits the code off, so write
+`-<code> <err>`, or `-<err>` when `code` is missing. A code is the first word when it is
+in capitals (`[A-Z][A-Z0-9]*`).
 
-- An uncaught **string** error always has code `ERR` and its whole message as
-  `err`, whatever its first word (`error('MY boom', 0)` → code `ERR`, `err`
-  `MY boom`), because Redis sends it as `-ERR <message>`. That includes `ERR`
-  itself: `error('ERR x', 0)` → code `ERR`, `err` `ERR x`, which the host writes
-  as `-ERR ERR x` like Redis 7.0+ (Redis 6.2: `... @user_script:1: ERR x`).
-  The engine's own errors, and exceptions thrown by host callbacks, never read
-  `ERR ERR` in the Redis 7 error model, where they are raised as error tables;
-  with `redis-6.2` the engine's own are bare, and a host error is kept whole
-  (`ERR ...` included), as Redis 6.2 does.
-- In the Redis 7 error model (every profile but `redis-6.2`, see
-  `compat.tableErrors`), an error **table**'s `err` is what Redis sends as-is,
-  so a table error has a `code` only when its `err` starts with one:
-  `error({err='MY boom'})` → code `MY`, `err` `boom`; `error({err='boom'})` →
-  no `code`, `err` `boom` (Redis: `-boom script: ...`). A host command error
-  reply keeps its code (`WRONGTYPE ...` → code `WRONGTYPE`), stays code-less
-  when its first word is not an uppercase code (`"oops something"`), and has
-  CR/LF around the message after the code trimmed (`"\r\nboom"` → `boom`).
-- With `redis-6.2` string errors, which Redis 6.2 always sends as `-ERR ...`,
-  every script error takes the string rule: `WRONGTYPE ...` → code `ERR`, `err`
-  `WRONGTYPE ...`;
-  a host error `ERR unknown command` → code `ERR`, `err`
-  `ERR unknown command` (Redis 6.2 raises a command error's text as it is);
-  `RESP version must be 2 or 3.` → code `ERR`; `"\r\nboom"` → `"  boom"`.
-- An error table (`error({err='MY custom'})`, `error(redis.error_reply('boom'))`,
-  a `redis.call` error) is reported by its `err` field, like Redis 7.0+
-  (`ERR unknown error` when `err` is not a string); other non-string values as
-  Lua's `tostring` renders them (`error(nil)` → `nil`). `redis-6.2` reports
-  neither: see [below](#error-values-redis-62-cannot-report).
-- The fuel-limit kill has code `ERR` and `err` `Script killed by fuel limit`,
-  in every profile. So do the engine's own failures, uncaught, with their bare
-  message: `reached lua stack limit` (a host reply nested too deeply for
-  `redis.call`), `reply decoding failed`, `empty reply from host`,
-  `host callback failed`, `sha1hex failed`.
-- Script-aborting messages are cut at the first NUL, have trailing CR/LF trimmed
-  and every other CR/LF mapped to a space, so they can be written into RESP as
-  is.
+| Script | `code` | `err` |
+|---|---|---|
+| `error('boom')` | `ERR` | `user_script:1: boom` |
+| `error('MY boom', 0)` | `ERR` | `MY boom` |
+| `error('ERR x', 0)` | `ERR` | `ERR x` |
+| `error({err='MY boom'})` | `MY` | `boom` |
+| `error({err='boom'})` | none | `boom` |
+| `error(nil)` | `ERR` | `nil` |
+| `redis.call(...)` that fails with `WRONGTYPE bad` | `WRONGTYPE` | `bad` |
 
-Hosts should return plain, undecorated error messages from their callbacks.
+- **A string error** always has the code `ERR` and its whole message as `err`, because
+  Redis puts `-ERR ` before it. So `error('ERR x', 0)` is written as `-ERR ERR x`, as Redis
+  does.
+- **An error table** is reported by its `err` field, which Redis sends as it is. It has a
+  code only when the text starts with one. `err` is `unknown error` when the field is not a
+  string.
+- **With `redis-6.2`** (or `compat.tableErrors: false`) every script error is a string error:
+  `WRONGTYPE bad` from `redis.call` has the code `ERR` and the whole text as `err`.
+  Tables and `nil` are reported [differently](#error-values-redis-62-cannot-report).
+- The message of an aborted script ends at the first NUL. CR and LF become spaces, and are
+  removed at the end, so the message can be written into RESP. In the Redis 7 model, an
+  error from your host also loses those before its message.
+- The engine has a few errors of its own, always with the code `ERR`: `reached lua stack
+  limit` (a reply nested too deeply), `reply decoding failed`, `empty reply from host`,
+  `host callback failed` and `sha1hex failed`.
 
 ### `meta`
 
-`meta` is present on script-aborting errors:
+- `line` is the line that failed, counted from 1, and `sha` the script's SHA1. Both are
+  always set.
+- `source` is set in one case only: to `@err_handler_def`, when `line` is a line of Redis
+  6.2's error handler; see [below](#error-values-redis-62-cannot-report).
+- For an error in code that the script loaded with `loadstring`, `line` is the line in that
+  code, and nothing marks it. A server names that code instead of `@user_script` in its
+  reply; the functions below cannot.
+- `kind` marks the three errors that need the server's own wording:
 
-- `line` (1-based, in the script unless `source` is set) and `sha` (the script's
-  SHA1) are always set.
-  Decorate the message with them as Redis does:
-  `<message> script: <sha>, on @user_script:<line>.` (not for a compile
-  error, see below). Redis 6.2 words it
-  `-ERR Error running script (call to f_<sha>): @user_script:<line>: <err>`.
-- `source` is the chunk `line` is in, set only when that is not the script:
-  `@err_handler_def`, with `redis-6.2`. See
-  [Error values Redis 6.2 cannot report](#error-values-redis-62-cannot-report).
-- `kind` `compile` marks a script that did not compile; see
-  [Compile errors](#compile-errors). Its `err` is Lua's message.
-- Any other `kind`, and `name`, are set only for errors the engine itself
-  raises while the script runs. For these, `err` is the bare `kind`, a machine
-  default the host replaces with Redis's wording:
-
-  | `kind` | Raised for | Redis wording |
+  | `kind` | Raised for | What Redis says |
   |---|---|---|
-  | `global-read` | reading a nonexistent global (`name` is the global's name, raw: it may contain CR/LF or NUL bytes) | `Script attempted to access nonexistent global variable '<name>'` (Redis 6.2 to 8.x) |
-  | `command-arg-type` | a `redis.call` argument that is not a string or number (no `name`) | Redis 7.0+: `Lua redis lib command arguments must be strings or integers`; Redis 6.2: `Lua redis() command arguments ...`; Valkey 8.0+: `Command arguments ...` |
+  | `compile` | a script that is not valid Lua | see [Compile errors](#compile-errors) |
+  | `global-read` | reading an undefined global, named in `name` | `user_script:<line>: Script attempted to access nonexistent global variable '<name>'` |
+  | `command-arg-type` | a `redis.call` argument that is not a string or number | Redis 7.0 and later: `Lua redis lib command arguments must be strings or integers`; Valkey: `Command arguments must be strings or integers`; Redis 6.2: `@user_script: <line>: Lua redis() command arguments must be strings or integers` |
 
-The engine flags these errors itself (see `SCRIPT_ERROR_ENGINE` in
-[abi.md](abi.md)). Error text a script or a host command produces never gets a
-`kind`, whatever it contains, with one exception: a string equal to the exact
-message of an engine error raised earlier in the same eval, which cannot be told
-apart from rethrowing that error.
+- For `global-read` and `command-arg-type`, `err` is only the `kind`. `name` is the
+  name decoded as UTF-8, and may contain CR, LF or NUL.
 
-A script that catches one of these errors sees Redis's message, never the
-`kind` (see [below](#errors-inside-the-script)). Rethrown unchanged
-(`error(e, 0)`, or the error table an `xpcall` handler got, `err` untouched), it
-still reaches the host with its `kind`; `error(e)` raises a new,
-position-prefixed error, reported like any other string error (as Redis
-reports it).
+The engine sets `kind` where it raises the error, never from the text. A script that raises
+the same text itself gets no `kind`, with one exception: a string equal to the message of an
+engine error raised earlier in the same run cannot be told apart from rethrowing it. A
+script that catches one of these errors sees Redis's message. Rethrown unchanged
+(`error(e, 0)`), it keeps its `kind`; `error(e)` makes a new error without one.
 
-Writing a global has no `kind`: it is blocked by Lua's native readonly flag (as
-in real Redis), which recursively locks the whole globals tree, so the VM itself
-raises `Attempt to modify a readonly table`, which passes through in `err`.
+Writing a global has no `kind`: it fails with
+`user_script:1: Attempt to modify a readonly table`, as in Redis.
+
+### Write the error a server sends
+
+For Redis 7.0 and later, and Valkey:
+
+```ts
+import type { ReplyError } from "lua-redis-wasm";
+
+function errorLine({ err, code, meta }: ReplyError): string {
+  if (!meta) {
+    return code ? `-${code} ${err}` : `-${err}`;
+  }
+  if (meta.kind === "compile") {
+    return `-ERR Error compiling script (new function): ${err}`;
+  }
+  let message = `${err}`;
+  if (meta.kind === "global-read") {
+    const name = (meta.name ?? "").split("\0")[0].replace(/[\r\n]/g, " ");
+    message = `user_script:${meta.line}: Script attempted to access nonexistent global variable '${name}'`;
+  } else if (meta.kind === "command-arg-type") {
+    // Valkey: "Command arguments must be strings or integers"
+    message = "Lua redis lib command arguments must be strings or integers";
+  }
+  const text = code ? `${code} ${message}` : message;
+  return `-${text} script: ${meta.sha}, on @user_script:${meta.line}.`;
+}
+```
+
+For Redis 6.2, with `profile: "redis-6.2"`:
+
+```ts
+function errorLine62({ err, code, meta }: ReplyError): string {
+  if (!meta) {
+    return code ? `-${code} ${err}` : `-${err}`;
+  }
+  if (meta.kind === "compile") {
+    return `-ERR Error compiling script (new function): ${err}`;
+  }
+  const { source = "@user_script", line, sha } = meta;
+  let message = `${err}`;
+  if (meta.kind === "global-read") {
+    const name = (meta.name ?? "").split("\0")[0].replace(/[\r\n]/g, " ");
+    message = `user_script:${line}: Script attempted to access nonexistent global variable '${name}'`;
+  } else if (meta.kind === "command-arg-type") {
+    message = `@user_script: ${line}: Lua redis() command arguments must be strings or integers`;
+  }
+  return `-ERR Error running script (call to f_${sha}): ${source}:${line}: ${message}`;
+}
+```
+
+Both decode the message as UTF-8. If your messages may hold other bytes, join `Buffer`s
+instead.
 
 ### Compile errors
 
-A script that is not valid Lua fails before any of it runs. `eval`,
-`evalWithArgs` and [`compile`](host-interface.md#script-load-and-compile)
-return the same reply for it:
+A script that is not valid Lua fails before any of it runs. `eval`, `evalWithArgs` and
+[`compile`](host-interface.md#script-load-and-compile) return the same reply for it:
 
 ```ts
 engine.eval("local a = 1\nreturn +");
@@ -126,21 +163,12 @@ engine.eval("local a = 1\nreturn +");
 // }
 ```
 
-- `err` is Lua's message, `user_script:<line>: ...`, and `code` is `ERR`, in
-  every profile. `meta.line` is the line from that message (1 when the
-  message has no `user_script:N:` prefix, as for `not enough memory`).
-- Redis (6.2 to 8.x, Valkey 8.0 and 9.0) replies
-  `-ERR Error compiling script (new function): <err>` to `EVAL` and
-  `SCRIPT LOAD` alike, with no `script: <sha>, on @user_script:<line>.` suffix
-  (and no `Error running script` wrapper on Redis 6.2). Add that wording in the
-  host.
-- Running out of memory while compiling (a script of many megabytes) is a
-  compile error too, with `err` `not enough memory`, as Redis reports any
-  failure to load a script with this wording.
-- The engine flags the error where the load fails (`SCRIPT_ERROR_COMPILE` in
-  [abi.md](abi.md)), never from the text: a runtime error with the same text,
-  such as `error("user_script:1: unexpected symbol near '+'", 0)` or the error
-  of a `loadstring` inside the script, has no `kind`.
+- Redis and Valkey answer both `EVAL` and `SCRIPT LOAD` with
+  `-ERR Error compiling script (new function): <err>`, without the script's SHA1 and line,
+  in every version.
+- Running out of memory while compiling a very large script is a compile error too, with
+  `err` `not enough memory` and line 1.
+- An error of `loadstring` inside a script is a normal script error, without a `kind`.
 
 ### Error values Redis 6.2 cannot report
 
@@ -150,6 +178,7 @@ handler's failure instead of the script's error. With `redis-6.2` (or
 `compat.tableErrors: false`) so does the engine:
 
 ```ts
+// with profile: "redis-6.2"
 engine.eval("error({err='WRONGTYPE x'})");
 // {
 //   err: Buffer.from("err_handler_def:9: attempt to concatenate local 'err' (a table value)"),
@@ -159,13 +188,8 @@ engine.eval("error({err='WRONGTYPE x'})");
 ```
 
 `error()` and `error(nil)` give `(a nil value)`, `error(true)` gives
-`(a boolean value)`, and so on. To write any script error without a `kind` as
-Redis 6.2 does, use `meta.source`, and `@user_script` when it is not set:
-
-```ts
-const { source = "@user_script", line, sha } = reply.meta;
-const text = `-ERR Error running script (call to f_${sha}): ${source}:${line}: ${reply.err}`;
-```
+`(a boolean value)`, and so on. `meta.source` holds the chunk Redis 6.2 names in its
+reply; `errorLine62` [above](#write-the-error-a-server-sends) uses it.
 
 The line is the one of Redis 6.2.7 and later. Only an uncaught error is affected:
 `pcall` and `xpcall` give the script the value it raised. One difference remains:
@@ -185,9 +209,8 @@ engine.eval("#!lua flags=no-write\nreturn 1");
 // }
 ```
 
-`err` is the server's complete message, so the host sends `-<code> <err>` and
-adds nothing. There is no `meta`: Redis words this neither as a compile error nor
-with a `script: <sha>, ...` suffix.
+`err` is the server's complete message, so send `-<code> <err>` and add nothing. There
+is no `meta`.
 
 | `err` | When |
 |---|---|
@@ -203,109 +226,68 @@ here they become spaces, as in every other error.
 
 ## Errors inside the script
 
-By default, and with every `profile` except `redis-6.2`, scripts see the Redis
-7.0+ error model: `redis.call` (and `redis.log`, `redis.setresp`, ...) raise an
-`{err=...}` table, and the global `pcall` returns the `err` string of a caught
-error table, so `pcall(redis.call, ...)` still yields a string while an `xpcall`
-handler receives the table. A host command error becomes the same table
-`redis.pcall` returns: `{err='CODE message', ignore_error_stats_update=true}`,
-with the generic `ERR` code added to a message that has no space and trailing
-CR/LF trimmed, as in Redis.
+What a script sees when it catches an error depends on the error model.
 
-With `profile: "redis-6.2"` errors are plain strings and a host error reaches
-the script verbatim; the `redis.log`, `redis.setresp` and `redis.sha1hex`
-argument errors carry no `ERR` code (`RESP version must be 2 or 3.`,
-`redis.setresp() requires one argument.`), and `redis.error_reply` returns its
-argument unchanged, as in Redis 6.2. The `compat.tableErrors` option overrides
-the profile.
+| | Redis 7 model (default, all profiles but `redis-6.2`) | Redis 6.2 model (`redis-6.2`, `compat.tableErrors: false`) |
+|---|---|---|
+| `redis.call` and other `redis.*` functions raise | a table, `{err='WRONGTYPE bad'}` | a string, `'WRONGTYPE bad'` |
+| `pcall(...)` returns | the text of `err` | the string |
+| the handler of `xpcall` gets | the table | the string |
+| `redisCall` or `redisPcall` throws an error without a code | `ERR` is added | `ERR` is added |
+| `redisCall` or `redisPcall` returns `{ err }` without a code | `ERR` is added to a single word: `oops` → `ERR oops`, but `oops something` stays | nothing is added |
+| `redis.pcall` returns | `{err='...'}` | `{err='...'}` |
 
-The engine's own failures that a script can catch (`reached lua stack limit`
-for a host reply nested too deeply, `reply decoding failed`,
-`empty reply from host`, `host callback failed`, `sha1hex failed`) follow the
-same model: `{err='ERR ...'}` tables in the Redis 7 model, bare strings with
-`redis-6.2`. An exception thrown by the host's `log` or `onSetResp` is raised
-like one thrown by `redisCall`: in the Redis 7 model as an `{err=...}` table,
-with the `ERR` code added when its message has none (`log sink down` →
-`ERR log sink down`, `WRONGTYPE x` kept), and with `redis-6.2` as the message
-itself. So is an error thrown or returned by a `redisProps` host function (see
-[host-interface.md](host-interface.md#host-functions-on-the-redis-table)).
-An exception from the `onSetResp(2)` call at the start of an eval is ignored:
-there is no script yet to raise it in (see
-[host-interface.md](host-interface.md#onsetresp)).
-The fuel-limit kill cannot be caught, and the `unknown error` fallback
-exists only for an uncaught error table (in the Redis 7 model); both reach the
-host as code `ERR` and their bare message.
+- In the Redis 7 model, a host command error becomes
+  `{err='CODE message', ignore_error_stats_update=true}`, as in Redis.
+- An exception from your `log` or `onSetResp`, and an error thrown or returned by a
+  [`redisProps` function](host-interface.md#host-functions-on-the-redis-table), is raised in
+  the script too. In the Redis 7 model `log sink down` becomes `ERR log sink down`, while
+  `ERR x` and `WRONGTYPE x` are kept. In the Redis 6.2 model nothing is added.
+- The engine's own errors, such as `reached lua stack limit`, follow the model too.
+- The fuel limit cannot be caught.
+- `redis.pcall` with an argument that is not a string or number returns an error table, and
+  the script goes on. `redis.call` raises the same error.
 
-`redis.sha1hex` takes exactly one argument, as in Redis: no argument or more
-than one raises `wrong number of arguments`, which a script that catches it
-sees as `ERR wrong number of arguments` (Redis 7 model) or
-`wrong number of arguments` (`redis-6.2`, with no `user_script:N:` position).
-Like Redis, it reads that argument with `lua_tolstring`: a number hashes its
-string form, and a value with none (`nil`, a boolean, a table) hashes as the
-empty string.
+[compat.md](compat.md#errors) lists the messages of each version.
 
-A `redis.pcall` argument that is not a string or number
-(`redis.pcall('set', 'k', {})`) is returned as an error table, as in Redis, and
-the script goes on. Its wording is the engine's, by profile:
-`{err='ERR Lua redis lib command arguments must be strings or integers'}`
-(Redis 7.x/8.0 profiles and no profile), `{err='ERR Command arguments must be
-strings or integers'}` (Valkey profiles), and, without table errors,
-`{err='@user_script: <line>: Lua redis() command arguments must be strings or
-integers'}` (Redis 6.2). Returned or rethrown, it is an ordinary error with no
-`meta.kind`. `redis.call` raises the same error (the table, or the plain string
-without table errors), so a script that catches it sees Redis's message:
-`pcall(redis.call, 'set', 'k', {})` returns `false` and
-`ERR Lua redis lib command arguments must be strings or integers` (Valkey
-profiles: `ERR Command arguments ...`; Redis 6.2:
-`=[C]: -1: Lua redis() command arguments ...`). Likewise a caught read of a
-nonexistent global gives
-`user_script:<line>: Script attempted to access nonexistent global variable '<name>'`.
-Uncaught, these reach the host as the `command-arg-type` and `global-read`
-engine errors.
+### `redis.error_reply` and `redis.status_reply`
 
-Per-profile wording of `redis.log`, `redis.error_reply` and the other
-`redis.*` errors is listed in [compat.md](compat.md#errors).
+| Call | Redis 7 model | Redis 6.2 model |
+|---|---|---|
+| `redis.error_reply('foo')` | `{err='ERR foo'}` | `{err='foo'}` |
+| `redis.error_reply('My Error')` | `{err='My Error'}` | `{err='My Error'}` |
+| `redis.error_reply('-ERR x')` | `{err='ERR x'}` | `{err='-ERR x'}` |
+| `redis.status_reply('FINE')` | `{ok='FINE'}` | `{ok='FINE'}` |
+| either one without exactly one string argument | `{err='ERR wrong number or type of arguments'}` | `{err='@user_script: <line>: wrong number or type of arguments'}` |
 
-## `redis.error_reply` and `redis.status_reply`
-
-`redis.error_reply(msg)` follows Redis 7.0+: one leading `-` is dropped. With no
-space, `ERR ` is prepended (`'foo'` → `ERR foo`). Otherwise the message is kept
-and its first token is the code, whatever its case (`'My Error'` stays
-`My Error`, `'-ERR x'` → `ERR x`). On decode, a token that is not uppercase,
-like `My`, stays in `err` with no `code`; the wire bytes are the same either
-way. Any call but one string argument returns
-`{err='ERR wrong number or type of arguments'}`.
-
-With `profile: "redis-6.2"` (or `compat.tableErrors: false`) it follows Redis
-6.2 instead: the string is returned unchanged (`'foo'` → `{err='foo'}`,
-`'-ERR x'` → `{err='-ERR x'}`), and a bad call returns
-`{err='@user_script: <line>: wrong number or type of arguments'}` with no code.
-
-`redis.status_reply(msg)` returns `{ok=msg}` for one string argument. Like
-`redis.error_reply`, any other call (no argument, a number, extra arguments)
-returns, without raising, `{err='ERR wrong number or type of arguments'}`, or
-the Redis 6.2 form above with `profile: "redis-6.2"` /
-`compat.tableErrors: false`.
+In the Redis 7 model, a message of one word gets the code `ERR`. In a longer message the
+first word counts as the code, whatever its case, so `My Error` stays as it is. Your host
+receives it as `err` without a `code`, because `My` is not in capitals; the reply it writes
+is the same.
 
 ## Exceptions thrown by the engine
 
-`eval` / `evalWithArgs` / `compile` throw only when the engine itself cannot
-run the script:
+`eval`, `evalWithArgs` and `compile` throw only when the engine itself cannot run the
+script:
 
 | Exception | Cause | Engine afterwards |
 |---|---|---|
 | `RangeError` | the script, KEYS or ARGV does not fit in the 64 MB WASM heap | usable |
+| `TypeError` | the script, a key or an argument is not a `Buffer`, `Uint8Array` or string | usable |
 | `WasmFault` (exported) | the module's `_alloc` threw | unusable |
 | other `Error` | a WASM trap or abort (a script running out of heap is not one: it replies `not enough memory`, `cmsgpack.pack` included) | unusable |
-| `Error: LuaEngine is unusable: ...` | an earlier call failed as in the two rows above (`cause` holds the original error) | unusable |
+| `Error: LuaEngine is unusable: ...` | an earlier call threw one of the two errors above (`cause` holds the original error) | unusable |
 | `Error: LuaEngine has been disposed` | `dispose()` was called | disposed |
 
-`LuaEngine.create` throws for bad options: a `RangeError` for an invalid
-[limit](limits.md), [`profile` or `compat` value](compat.md#compatibility-profiles),
-and a `TypeError` for a missing or incomplete
-[host](host-interface.md#redishost). So do `LuaEngine.createStandalone`, which
-takes no host, and the deprecated `load()` and `module.create()`, each for the
-options it takes.
+`LuaEngine.create` and `LuaEngine.createStandalone` throw for bad options:
+
+- a `RangeError` for an invalid [limit](limits.md), or an invalid
+  [`profile` or `compat` value](compat.md#compatibility-profiles);
+- a `TypeError` for a missing or incomplete [host](host-interface.md#redishost), or an
+  invalid member of `redisProps`.
+
+The deprecated `load()` and `module.create()` throw the same errors for the options they
+take.
 
 `LuaEngine.create`, `LuaEngine.createStandalone` and `load()` also throw an
 `Error` when the WASM binary cannot be loaded, or when its ABI version is newer

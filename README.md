@@ -29,12 +29,33 @@ the way they do in a real Redis or Valkey server.
   JavaScript functions you write.
 - **Binary-safe**: scripts, `KEYS`, `ARGV` and replies are bytes (`Buffer`), null
   bytes included.
-- **Resource limits**: a deterministic instruction budget, reply and argument
-  size caps, and a fixed-size memory heap per engine, so a runaway script
-  cannot hang your process.
+- **Resource limits**: a deterministic instruction budget that stops endless
+  loops, reply and argument size caps, and a fixed-size memory heap per engine.
 - **Redis standard libraries**: `cjson`, `cmsgpack`, `struct` and `bit`.
 - **Version profiles**: emulate Redis 6.2 to 8.0 or Valkey 8.0 to 9.0.
 - **Node.js and browsers**, with TypeScript types included.
+
+## Contents
+
+- [Install](#install) and [Quick start](#quick-start)
+- Guide:
+  [run a script](#run-a-script) ·
+  [KEYS and ARGV](#pass-keys-and-argv) ·
+  [connect your data](#connect-rediscall-to-your-data) ·
+  [errors](#handle-errors) ·
+  [compile only](#check-a-script-without-running-it) ·
+  [script flags](#read-script-flags) ·
+  [limits](#limit-script-runtime-and-size) ·
+  [versions](#pick-a-redisvalkey-compatibility-profile) ·
+  [`redis.*` members](#add-redis-constants-and-functions) ·
+  [pure Lua](#run-pure-lua-without-a-host) ·
+  [reset and dispose](#clean-up-an-engine) ·
+  [browser](#use-in-the-browser)
+- [What scripts can use](#what-scripts-can-use)
+- [Reply values](#reply-values)
+- [API reference](#api-reference), with [all options](#options)
+- [Upgrading](#upgrading)
+- [Detailed documentation](#documentation)
 
 ## Install
 
@@ -109,13 +130,15 @@ engine.eval("return 3.7"); // 3 (Redis truncates numbers to integers)
 engine.eval("return nil"); // null
 ```
 
-The script can be a `string`, `Buffer` or `Uint8Array`. Evaluation is
-synchronous: the call returns when the script has finished.
+The script can be a `string`, `Buffer` or `Uint8Array`. Creating an engine is
+asynchronous, running a script is not: `eval` returns when the script has
+finished. One engine can run any number of scripts, one after the other.
 
 ### Pass KEYS and ARGV
 
 `engine.evalWithArgs(script, keys, args)` sets the script's `KEYS` and `ARGV`
-tables. Pass them as `Buffer`s; they may contain any bytes:
+tables. Each entry is a `Buffer`, a `Uint8Array` or a `string` (sent as UTF-8),
+and may contain any bytes. Leave out `args`, or both, when there are none.
 
 ```typescript
 engine.evalWithArgs(
@@ -123,6 +146,7 @@ engine.evalWithArgs(
   [Buffer.from("key:1")],
   [Buffer.from("arg1"), Buffer.from("arg2\x00with-null")],
 );
+// [Buffer.from("key:1"), Buffer.from("arg1"), Buffer.from("arg2\x00with-null")]
 ```
 
 ### Connect `redis.call` to your data
@@ -175,47 +199,49 @@ engine.eval("return redis.call('NOPE')");
 // }
 ```
 
-- `err` is the message and `code` the error code (`ERR`, `WRONGTYPE`, ...).
-  `code` can be missing, as Redis 7 sends some errors without one (for example
-  `error({err='boom'})`). Send `-<code> <err>`, or `-<err>` without a code.
-- `meta` tells you where the script failed: `line` and the script's `sha`.
-  Redis adds them to the message as
-  `<message> script: <sha>, on @user_script:<line>.`
-- `meta.source` is set only with the `redis-6.2` profile, for an error value
-  Redis 6.2 cannot report, such as `error()` or `error({err='x'})`; see
-  [docs/errors.md](docs/errors.md#error-values-redis-62-cannot-report).
-- `meta.kind` is `compile` when the script is not valid Lua, so none of it ran.
-  `err` is Lua's message (`user_script:1: unexpected symbol near '+'`); Redis
-  sends `-ERR Error compiling script (new function): <err>`, without the line
-  and sha.
-- Otherwise `meta.kind` is set for errors the engine raises itself, such as
-  reading an undefined global (`global-read`, with the variable in
-  `meta.name`). For these `err` is just the kind; replace it with Redis's
-  wording (listed in [docs/errors.md](docs/errors.md#meta)).
-- An error the script *returns* (for example `return redis.pcall(...)`) comes
-  back as `{ err, code }` without `meta`, unchanged.
+| Field | Meaning |
+|---|---|
+| `err` | The message. |
+| `code` | The error code (`ERR`, `WRONGTYPE`, ...). Missing when the error has none, as for `error({err='boom'})`. |
+| `meta.line`, `meta.sha` | Where the script failed: the line, and the script's SHA1. |
+| `meta.kind` | Set for three errors that need Redis's own wording: `compile` (not valid Lua, nothing ran), `global-read` (an undefined global, named in `meta.name`) and `command-arg-type` (a `redis.call` argument that is not a string or number). For the last two, `err` is just the kind. |
+| `meta.source` | Set only with Redis 6.2 errors (`redis-6.2`, or `compat.tableErrors: false`), for error values that version [cannot report](docs/errors.md#error-values-redis-62-cannot-report). |
 
-To render a script error the way Redis does:
+`meta` is present when the script was aborted. It is missing for an error the
+script *returned* (for example `return redis.pcall(...)`), for a bad
+[`#!lua` line](#read-script-flags), and when the engine could not start the script or
+return its result, for example because of a byte limit.
+
+To answer a client the way Redis 7 does:
 
 ```typescript
-const reply = engine.eval("return redis.call('NOPE')");
-if (reply && typeof reply === "object" && "err" in reply && reply.meta) {
-  const message = reply.code ? `${reply.code} ${reply.err}` : `${reply.err}`;
-  if (reply.meta.kind === "compile") {
-    console.log(`-ERR Error compiling script (new function): ${reply.err}`);
-  } else {
-    console.log(`-${message} script: ${reply.meta.sha}, on @user_script:${reply.meta.line}.`);
-  }
+import type { ReplyError } from "lua-redis-wasm";
+
+function errorLine({ err, code, meta }: ReplyError): string {
+  const message = code ? `${code} ${err}` : `${err}`;
+  if (!meta) return `-${message}`;
+  if (meta.kind === "compile") return `-ERR Error compiling script (new function): ${err}`;
+  return `-${message} script: ${meta.sha}, on @user_script:${meta.line}.`;
 }
+// -ERR unknown command 'NOPE' script: 19965f96bed2e953a3424cfa591695dc2a3e81db, on @user_script:1.
 ```
 
-`eval` throws only when the engine itself cannot run the script: a script or
-`KEYS`/`ARGV` too large for the engine's memory (`RangeError`; the engine keeps
-working), or a failure inside the WebAssembly module, after which the engine is
-unusable and you should create a new one. It also throws once the engine has
-been disposed. Inside scripts, `redis.call` errors
-are Redis 7 `{err=...}` tables by default; the `redis-6.2`
-[profile](#pick-a-redisvalkey-compatibility-profile) uses plain strings.
+[docs/errors.md](docs/errors.md#write-the-error-a-server-sends) has the complete
+version, with the wording for each `meta.kind` and for Redis 6.2.
+
+**When `eval` throws.** Only when the engine itself cannot run the script:
+
+- a script or `KEYS`/`ARGV` too large for the engine's memory throws a
+  `RangeError`, and the engine keeps working;
+- a failure inside the WebAssembly module throws an error, and the engine is unusable
+  from then on: create a new one;
+- a script, key or argument that is not a `Buffer`, `Uint8Array` or `string` throws a
+  `TypeError`;
+- any script call after `dispose()` throws an error.
+
+**Inside a script**, errors of `redis.call` are Redis 7 `{err=...}` tables by
+default; the `redis-6.2` [profile](#pick-a-redisvalkey-compatibility-profile) uses
+plain strings.
 
 Details: [docs/errors.md](docs/errors.md).
 
@@ -236,14 +262,35 @@ engine.compile("return +");
 // }
 ```
 
-Redis replies `-ERR Error compiling script (new function): <err>` for a script
-that does not compile, both to `SCRIPT LOAD` and `EVAL` (see above).
-Details: [docs/host-interface.md](docs/host-interface.md#script-load-and-compile).
+The engine has no `EVALSHA`: keep the scripts by SHA1 yourself and pass the body to
+`eval`. Running the same script again is fast, because the engine keeps its compiled
+form ([script cache](docs/limits.md#script-cache)).
+
+Details, with a complete `SCRIPT LOAD`:
+[docs/host-interface.md](docs/host-interface.md#script-load-and-compile).
+
+### Read script flags
+
+Since Redis 7.0 a script can declare flags in its first line. The engine accepts
+that line and skips it; `engine.scriptFlags(script)` tells you what it says:
+
+```typescript
+engine.scriptFlags("#!lua flags=no-writes,allow-stale\nreturn 1"); // ["no-writes", "allow-stale"]
+engine.scriptFlags("#!lua\nreturn 1"); // [] (a flags line without flags)
+engine.scriptFlags("return 1"); // null (no such line)
+```
+
+The flags are `no-writes`, `allow-oom`, `allow-stale`, `no-cluster` and
+`allow-cross-slot-keys`. **The engine does not enforce them**, as only your host
+knows which commands write. A bad line is an error reply from `eval` and `compile`,
+and `null` here. The `redis-6.2` profile has no flags.
+
+Details: [docs/host-interface.md](docs/host-interface.md#script-flags).
 
 ### Limit script runtime and size
 
-Scripts run with an instruction budget, so an endless loop cannot hang your
-process. Set `limits` to change it, or to cap reply and argument sizes:
+Scripts run with an instruction budget ("fuel"), so an endless loop is stopped. Set
+`limits` to change it, or to cap reply and argument sizes:
 
 ```typescript
 const engine = await LuaEngine.create({
@@ -272,13 +319,16 @@ engine.eval("while true do end");
 - Limits must be non-negative integers; anything else throws a `RangeError`.
 - `0` means "no limit" for the byte limits and "the default" for `maxFuel`:
   the instruction budget can be raised but not switched off.
-- The budget counts Lua instructions and the work of pattern matching and
-  `string.find`, not time, so results are deterministic. Time spent in your
-  callbacks is not counted, and a script cannot escape the budget with `pcall`.
-  For a time limit, see
-  [Limit wall-clock time](docs/limits.md#limit-wall-clock-time).
+- A script cannot escape the budget with `pcall`, and the same script with the
+  same input always stops at the same point.
 - Each engine has a fixed 64 MB memory heap. A script that runs out of memory
   gets a `not enough memory` error, and the engine keeps working.
+
+**The budget is not a time limit.** It counts Lua instructions and the work of
+pattern matching and `string.find`, but not the time spent in your callbacks or in
+other functions on long strings. If you run scripts you do not trust, also run the
+engine in a `Worker` that you can terminate:
+[docs/limits.md](docs/limits.md#limit-wall-clock-time) has the code.
 
 Details: [docs/limits.md](docs/limits.md).
 
@@ -326,7 +376,7 @@ const engine = await LuaEngine.create({
 
 Details: [docs/compat.md](docs/compat.md).
 
-### Add `redis.*` constants and stubs
+### Add `redis.*` constants and functions
 
 The engine does not define version-specific members such as
 `redis.REDIS_VERSION` or `redis.replicate_commands()`. Add the ones your
@@ -336,34 +386,28 @@ scripts need with `redisProps`:
 const engine = await LuaEngine.create({
   host,
   redisProps: {
-    REDIS_VERSION: { value: "7.4.0" },
+    REDIS_VERSION: { value: "7.4.0" }, // a constant
     REPL_ALL: { value: 3 },
     replicate_commands: { returns: true }, // function(...) return true end
-    set_repl: { returns: null }, // function(...) end (does nothing)
+    set_repl: {
+      // a function that runs in your host
+      call(args) {
+        if (args.length !== 1) {
+          throw new Error("redis.set_repl() requires one argument."); // raised in the script
+        }
+      },
+    },
   },
 });
 ```
 
-`{ value }` sets a constant; `{ returns }` sets a function that ignores its
-arguments and returns the given value (`null` returns nothing). When the
-`server` alias is enabled, it sees the same members.
+| Shape | In the script |
+|---|---|
+| `{ value }` | A constant: a string, number or boolean. |
+| `{ returns }` | A function that ignores its arguments and returns the given constant (`null` returns nothing). |
+| `{ call }` | A function that calls yours with the Lua arguments and returns its [reply value](#reply-values). |
 
-`{ call }` sets a function that runs in your host, for a member that checks its
-arguments or depends on what the script did:
-
-```typescript
-redisProps: {
-  set_repl: {
-    call(args) {
-      if (args.length !== 1) {
-        throw new Error("redis.set_repl() requires one argument."); // raised in the script
-      }
-    },
-  },
-}
-```
-
-Details:
+When the `server` alias is enabled, it sees the same members. Details:
 [docs/host-interface.md](docs/host-interface.md#host-functions-on-the-redis-table).
 
 ### Run pure Lua without a host
@@ -390,7 +434,7 @@ It takes the same options as `LuaEngine.create`, without `host`.
   `redisProps` and host callbacks are kept, and so is the `math.random`
   sequence, as on a real server.
 - `engine.dispose()` releases the engine and its 64 MB of WebAssembly memory.
-  Afterwards `eval`, `evalWithArgs`, `compile` and `reset` throw. Calling
+  Afterwards `eval`, `evalWithArgs`, `compile`, `scriptFlags` and `reset` throw. Calling
   `dispose()` twice is fine.
 
 ```typescript
@@ -416,7 +460,8 @@ options to replace them:
 - `wasmPath` points at another `redis_lua.wasm`: a file path or `file://` URL in
   Node, a URL in the browser.
 - `wasmBytes` passes the binary directly (`Uint8Array` or `ArrayBuffer`).
-- `modulePath` points at the matching `redis_lua.mjs` glue.
+- `modulePath` points at the matching `redis_lua.mjs`, the JavaScript file that starts
+  the binary.
 
 Use binaries built from the same release as the package. A binary with a newer ABI
 version than the package supports is rejected when the engine is created.
@@ -425,21 +470,6 @@ location of the bundled files, for example to copy or serve them.
 
 The compiled WebAssembly code is cached for the process, so only the first
 engine that uses a binary reads and compiles it. Engines never share state.
-
-### Replace `load()` (deprecated)
-
-`load()` and the `LuaWasmModule` it returns are deprecated and will be removed in
-a future major version. They still work as before, but a module creates exactly
-one engine, so `load()` prepares nothing that a second engine could reuse. Where
-you awaited `load()` early to create the engine synchronously later, await the
-engine itself early. The options are the same:
-
-| Deprecated | Use instead |
-|---|---|
-| `(await load(options)).create(host)` | `await LuaEngine.create({ ...options, host })` |
-| `(await load(options)).createStandalone()` | `await LuaEngine.createStandalone(options)` |
-| `LuaWasmModule.defaultWasmPath()` | `LuaEngine.defaultWasmPath()` |
-| `LuaWasmModule.defaultModulePath()` | `LuaEngine.defaultModulePath()` |
 
 ### Use in the browser
 
@@ -479,6 +509,25 @@ engine.eval("return 1 + 1"); // 2
 ```
 
 A bundler plugin that provides Node's `Buffer` globally works too.
+
+## What scripts can use
+
+| | Available |
+|---|---|
+| Commands | `redis.call`, `redis.pcall` |
+| Replies | `redis.error_reply`, `redis.status_reply`, `redis.setresp` (RESP2 and RESP3) |
+| Helpers | `redis.sha1hex`, `redis.log` with `redis.LOG_DEBUG`, `LOG_VERBOSE`, `LOG_NOTICE` and `LOG_WARNING` |
+| Redis libraries | `cjson` (JSON), `cmsgpack` (MessagePack), `struct` (binary packing), `bit` (bitwise operations) |
+| Lua 5.1 | `string`, `table`, `math`, `coroutine` and the base functions; `os` with only `os.clock`, `print` and the `server` alias depend on the [profile](#pick-a-redisvalkey-compatibility-profile) |
+| Script input | `KEYS`, `ARGV` |
+
+As in Redis, scripts have no file or network access and cannot create or change
+globals. Other `redis.*` members can be
+[added by your host](#add-redis-constants-and-functions). Not supported: Redis
+Functions (`redis.register_function`), the Lua debugger (`redis.breakpoint`,
+`redis.debug`), the Redis Modules API and RESP3 push replies.
+
+Details: [docs/compat.md](docs/compat.md).
 
 ## Reply values
 
@@ -542,23 +591,51 @@ function describe(reply: ReplyValue): string {
 
 ## API reference
 
+### Create an engine
+
+| Method | Description |
+|---|---|
+| `await LuaEngine.create(options)` | An engine whose scripts call your `host`. |
+| `await LuaEngine.createStandalone(options?)` | An engine without a host, for pure Lua. |
+
+Both reject when an option is wrong (`TypeError` for `host` and `redisProps`,
+`RangeError` for `limits`, `profile` and `compat`) or when the WebAssembly file cannot
+be loaded.
+
+### Options
+
+| Option | Default | Description |
+|---|---|---|
+| `host` | required by `create` | Your callbacks: `redisCall`, `redisPcall`, `log` and optionally `onSetResp`. [Guide](#connect-rediscall-to-your-data) |
+| `limits.maxFuel` | 10,000,000 | Instruction budget of each script. [Guide](#limit-script-runtime-and-size) |
+| `limits.maxReplyBytes` | no limit | Largest reply a script may return. |
+| `limits.maxArgBytes` | no limit | Largest `KEYS` and `ARGV` together. |
+| `profile` | like `valkey-8.0`, with Redis wording in some errors | The version to emulate: `redis-6.2`, `redis-7.0`, `redis-7.2`, `redis-7.4`, `redis-8.0`, `valkey-8.0` or `valkey-9.0`. [Guide](#pick-a-redisvalkey-compatibility-profile) |
+| `compat` | the profile's values | Changes single behaviors of the profile: `print`, `os`, `serverAlias`, `reseedRandom`, `tableErrors`, `shebang`, `numberArgFormat`. |
+| `redisProps` | none | Extra members of the `redis` table. [Guide](#add-redis-constants-and-functions) |
+| `wasmPath`, `wasmBytes` | the bundled file | Another `redis_lua.wasm`, by location or as bytes; `wasmBytes` wins. [Guide](#use-other-wasm-files) |
+| `modulePath` | the bundled file | The `redis_lua.mjs` that belongs to it. |
+
+### Use an engine
+
+| Method | Description |
+|---|---|
+| `engine.eval(script)` | Run a script; returns a [reply value](#reply-values). |
+| `engine.evalWithArgs(script, keys?, args?)` | Run a script with `KEYS` and `ARGV`. |
+| `engine.compile(script)` | Compile a script without running it; returns `null` or the error reply. |
+| `engine.scriptFlags(script)` | The flags of the script's `#!lua` line, or `null` without one. |
+| `engine.getLimits()` | The `limits` the engine was created with, `undefined` without any. |
+| `engine.reset()` | Replace the Lua VM with a fresh one. |
+| `engine.dispose()` | Release the engine and its memory. |
+
+### Other exports
+
 | Export | Description |
 |---|---|
-| `LuaEngine.create(options)` | Load the module and create an engine with host callbacks. Options: `host` (required), `limits`, `profile`, `compat`, `redisProps`, `wasmPath`, `wasmBytes`, `modulePath`. |
-| `LuaEngine.createStandalone(options?)` | Same, without host callbacks. |
-| `engine.eval(script)` | Run a script; returns a `ReplyValue`. |
-| `engine.evalWithArgs(script, keys, args)` | Run a script with `KEYS` and `ARGV`. |
-| `engine.compile(script)` | Compile a script without running it; returns `null` or the compile error reply. |
-| `engine.scriptFlags(script)` | The flags in the script's `#!lua flags=...` line, or `null` without one. The host enforces them. |
-| `engine.reset()` | Replace the Lua VM with a fresh one. |
-| `engine.dispose()` | Release the engine. |
-| `engine.getLimits()` | The limits the engine was created with. |
-| `LuaEngine.defaultWasmPath()`, `LuaEngine.defaultModulePath()` | Location of the bundled `redis_lua.wasm` / `redis_lua.mjs`. |
-| `WasmFault` | Error class for a fault inside the WebAssembly module. |
-| `encodeReply(value)`, `decodeReplyBuffer(buffer)`, `encodeArgs(args)` | Low-level helpers for the [binary ABI](docs/abi.md) encoding of replies and argument arrays. Most applications don't need them. |
-| `LuaWasmEngine` | Deprecated alias of `LuaEngine`; use `LuaEngine` instead. |
-| `load(options?)` | Deprecated; use `LuaEngine.create` or `LuaEngine.createStandalone` ([how to replace it](#replace-load-deprecated)). Loads the module; returns a `LuaWasmModule`. |
-| `LuaWasmModule` | Deprecated, with `load()`. `create(host)` / `createStandalone()` make its one engine; static `defaultWasmPath()` / `defaultModulePath()` return the same as those of `LuaEngine`. |
+| `LuaEngine.defaultWasmPath()`, `LuaEngine.defaultModulePath()` | Location of the bundled `redis_lua.wasm` and `redis_lua.mjs`. |
+| `WasmFault` | An error `eval` can throw for a fault inside the WebAssembly module ([details](docs/errors.md#exceptions-thrown-by-the-engine)). |
+| `encodeReply(value)`, `decodeReplyBuffer(buffer)`, `encodeArgs(args)` | Helpers for the [binary format](docs/abi.md) of replies and arguments. Most applications don't need them. |
+| `load()`, `LuaWasmModule`, `LuaWasmEngine` | Deprecated: use `LuaEngine` ([how to replace them](docs/upgrading.md#replace-load-and-luawasmengine)). |
 
 Types: `EngineOptions`, `StandaloneOptions`, `LoadOptions`, `EngineLimits`,
 `RedisHost`, `RedisCallHandler`, `RedisCallContext`, `RedisLogHandler`,
@@ -566,55 +643,20 @@ Types: `EngineOptions`, `StandaloneOptions`, `LoadOptions`, `EngineLimits`,
 `NumberArgFormat`, `ScriptFlag`, `RedisProp`, `RedisProps`, `RedisPropHandler`,
 `RedisPropArg`.
 
-## Included Lua libraries
+## Upgrading
 
-- **cjson**: JSON encoding and decoding
-- **cmsgpack**: MessagePack serialization
-- **struct**: binary data packing and unpacking
-- **bit**: bitwise operations
-- Lua 5.1's `base`, `table`, `string` and `math` libraries, plus `coroutine`
-  and, depending on the profile, a sandboxed `os` (`os.clock` only)
-
-As in Redis, there is no file or network access, `os` (where the profile
-enables it) has only `os.clock`, and scripts cannot create or change globals.
-
-## Compatibility
-
-| Feature | Status |
-|---|---|
-| Redis version target | `valkey-8.0` behavior by default, with Redis wording in some errors; Redis 6.2–8.0 and Valkey 8.0–9.0 via `profile` |
-| Lua version | 5.1 |
-| Binary-safe strings | Yes |
-| `redis.call` / `redis.pcall` | Yes |
-| `redis.log`, `redis.sha1hex`, `redis.error_reply`, `redis.status_reply` | Yes |
-| `redis.setresp` / RESP3 replies | Yes (no RESP3 push) |
-| Standard Lua libraries | Yes |
-| Redis Lua modules (cjson, etc.) | Yes |
-| Debug / REPL helpers | No |
-| Redis Modules API | Not yet |
-
-## Upgrading from 1.x
-
-Version 2.0 changes some behavior your host can see. Most applications only
-need to:
-
-1. Replace `LuaWasmEngine` with `LuaEngine` (the old name still works but is
-   deprecated).
-2. Remove `maxMemoryBytes` from `limits`, and pass whole, non-negative numbers
-   for the other limits.
-3. Check your error handling: `code` can be missing, a string error's code is
-   always `ERR`, and scripts now see Redis 7 error tables. To keep 1.x-style
-   string errors, use `profile: "redis-6.2"` or `compat: { tableErrors: false }`.
-
-The full list, with what to do for each item, is in the
-[CHANGELOG's breaking changes](CHANGELOG.md#breaking-changes).
+[docs/upgrading.md](docs/upgrading.md) lists what to check for each version:
+[2.1 to 2.2](docs/upgrading.md#from-21-to-22),
+[2.0 to 2.1](docs/upgrading.md#from-20-to-21) and
+[1.x to 2.x](docs/upgrading.md#from-1x-to-2x).
 
 ## Documentation
 
 - [Host interface](docs/host-interface.md): the callbacks in detail, call context, failures
 - [Errors](docs/errors.md): error replies, codes, `meta`, errors inside scripts, exceptions
-- [Resource limits](docs/limits.md): fuel, memory, stack and nesting limits
+- [Resource limits](docs/limits.md): fuel, time, memory, stack and nesting limits
 - [Compatibility](docs/compat.md): profiles, sandbox rules, per-version wording
+- [Upgrading](docs/upgrading.md): what to check when you change versions
 - [Binary ABI](docs/abi.md): the WebAssembly interface, for contributors
 
 ## Building from source

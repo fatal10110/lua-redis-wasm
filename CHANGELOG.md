@@ -6,6 +6,19 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-23
+
+This release runs scripts with a `#!lua` line and lets your host add functions to the
+`redis` table. The fuel limit now also covers pattern matching, `string.find` and short
+coroutines, which could run without bound before. An unknown `profile`, a `compat` flag
+that is not a boolean and an incomplete `host` now fail when the engine is created. No API
+was removed, but some scripts and options behave differently: see
+[what to check](docs/upgrading.md#from-21-to-22).
+
+The documentation was reworked too: the [README](README.md) lists every option and method,
+and [docs/errors.md](docs/errors.md#write-the-error-a-server-sends) has complete functions
+that write an error reply as Redis 6.2, Redis 7 or Valkey does.
+
 ### Added
 
 - **`LuaEngine.scriptFlags(script)`** (#98): the flags a script declares in its
@@ -13,10 +26,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The engine enforces no flag; the host does. See
   [docs/host-interface.md](docs/host-interface.md#script-flags).
 - The `ScriptFlag` type and the `compat.shebang` override.
-- **WASM ABI version 5**: the `script_flags` export and the compat flags `0x80`
-  and `0x100`. A custom `.wasm` built from 2.1.0 (ABI 4) still runs scripts, but
-  rejects shebang lines as before, and `scriptFlags()` throws with it; rebuild it
-  from this release. The bundled files need no action.
 - **Host functions in `redisProps`** (#104): `{ call: (args, ctx) => reply }` makes
   a `redis.*` member that gets the Lua arguments and returns the host's reply, so
   `redis.set_repl()` can check its argument and `redis.replicate_commands()` can
@@ -27,18 +36,17 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`compat.numberArgFormat`** (#103) selects how `redis.call` and `redis.pcall`
   format number arguments: `"%.17g"` (Redis 6.2 and 7.0), `"shortest-no-int"`
   (Redis 7.2.0–7.2.4: `1e15` is sent as `1e+15`) or `"shortest"` (Redis 7.2.5+ and
-  Valkey). It comes with the `NumberArgFormat` type and the WASM compat flags
-  `0x200` and `0x400`, which an older custom `.wasm` ignores. See
+  Valkey). It comes with the `NumberArgFormat` type. See
   [docs/compat.md](docs/compat.md#number-arguments).
-- **`meta.source`** (#102): the Lua chunk `meta.line` is in, set only when it is
-  not the script. Its one value is `@err_handler_def`, with the `redis-6.2`
-  profile. It comes with the script error flag `SCRIPT_ERROR_HANDLER` (`0x08`),
-  which an older custom `.wasm` never sets.
-- **WASM ABI version 6**: the `host_redis_prop_call` import and the host function
-  type in the `redisProps` blob. A custom `.wasm` built from an older ABI works as
-  before without a `{ call }` member; with one, creating the engine throws `Failed
-  to initialize Lua WASM engine`. Rebuild it from this release. The bundled files
-  need no action.
+- **`meta.source`** (#102): `@err_handler_def` when `meta.line` is a line of Redis
+  6.2's error handler (`redis-6.2`, or `compat.tableErrors: false`); not set otherwise.
+- **WASM ABI version 6** (2.1.0 had 4). This matters only if you load your own
+  `redis_lua.wasm`: rebuild it from this release. One built from 2.1.0 runs scripts only
+  together with its own `redis_lua.mjs` (`modulePath`). Even then it rejects `#!lua`
+  lines, ignores `numberArgFormat`, never sets `meta.source` and charges no fuel for
+  patterns, `string.find` and short coroutines; `scriptFlags()` throws with it, and so
+  does creating an engine with a `{ call }` member. The changes to the interface are
+  listed in [docs/abi.md](docs/abi.md#versioning).
 - **A check of the ABI version** (#118): the WASM binary exports `abi_version()`,
   and creating an engine from a custom `.wasm` with a newer ABI than the package
   supports throws an `Error` that names both versions. Before, nothing compared
@@ -94,7 +102,7 @@ This changes the speed only:
   `LuaEngine.defaultWasmPath()` / `LuaEngine.defaultModulePath()`. A module could
   only ever create one engine. Both still work as before, without a runtime
   warning, and will be removed in a future major version. See the
-  [README](README.md#replace-load-deprecated).
+  [upgrade notes](docs/upgrading.md#replace-load-and-luawasmengine).
 
 ### Fixed
 
@@ -800,7 +808,8 @@ Each item says what changed and what to do. Details are in the entries below.
   `redis.pcall` / `redis.log` host integration, `cjson` / `cmsgpack` / `struct` / `bit`
   modules, resource limits, and binary-safe replies.
 
-[Unreleased]: https://github.com/fatal10110/lua-redis-wasm/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/fatal10110/lua-redis-wasm/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/fatal10110/lua-redis-wasm/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/fatal10110/lua-redis-wasm/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/fatal10110/lua-redis-wasm/compare/v1.5.0...v2.0.0
 [1.5.0]: https://github.com/fatal10110/lua-redis-wasm/compare/v1.4.1...v1.5.0

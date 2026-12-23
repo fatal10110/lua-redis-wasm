@@ -54,7 +54,7 @@ git clone --recursive https://github.com/fatal10110/lua-redis-wasm.git
 cd lua-redis-wasm
 
 # Install dependencies
-npm install
+npm ci
 
 # Build WASM (requires Docker)
 npm run build:wasm
@@ -110,18 +110,18 @@ CI runs `lint`, `format:check` and `typecheck` on every pull request.
 
 ### Commit Messages
 
-- Use **present tense** ("Add feature" not "Added feature")
-- Use **imperative mood** ("Move cursor to..." not "Moves cursor to...")
-- **First line** should be 50 chars or less
-- **Reference issues** when applicable (#123)
+- Start with a type and a scope, as in `git log`: `feat(api)`, `fix(runtime)`, `docs`,
+  `build`, `test`
+- Use the **imperative mood** ("add", not "added")
+- **Reference issues** when there is one (#123)
 
 Examples:
 ```
-Add support for redis.sha1hex command
+feat(props): host functions in redisProps (#104)
 
-Fix memory leak in reply buffer allocation
+fix(runtime): charge pattern matching to the fuel budget (#116)
 
-Update documentation for host interface
+docs: correct the default profile
 ```
 
 ## Testing
@@ -129,14 +129,17 @@ Update documentation for host interface
 ### Running Tests
 
 ```bash
-# Run all tests
+# Rebuild the WASM and run all tests (run `npm run build:ts` first: one test reads dist/)
 npm test
 
-# Run specific test file
-node --test --import tsx test/engine.test.ts
+# Run all tests against the current WASM build
+npm run test:skip-wasm
 
-# Run with coverage (if configured)
-npm run test:coverage
+# Run one test file
+node --test --test-timeout=60000 --import tsx test/engine.test.ts
+
+# Run the native C smoke tests (Docker)
+npm run smoke
 ```
 
 ### Writing Tests

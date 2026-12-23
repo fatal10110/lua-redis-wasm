@@ -4,7 +4,7 @@
 
 Security fixes are released for the latest 2.x version only. Version 1.x is no
 longer supported: upgrade to 2.x to get fixes (see
-[Upgrading from 1.x](README.md#upgrading-from-1x)).
+[Upgrading](docs/upgrading.md#from-1x-to-2x)).
 
 | Version | Supported          |
 | ------- | ------------------ |

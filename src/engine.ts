@@ -25,6 +25,7 @@
  * │  - eval(script)                                             │
  * │  - evalWithArgs(script, keys, args)                         │
  * │  - compile(script) (check only, for SCRIPT LOAD)            │
+ * │  - scriptFlags(script) (flags of the #!lua line)            │
  * │  - reset() (fresh Lua VM), dispose() (release the instance) │
  * └─────────────────────────────────────────────────────────────┘
  * ```
@@ -286,8 +287,8 @@ export class LuaEngine {
   /**
    * Releases the engine: closes the Lua VM and drops this engine's references
    * to its WASM instance (with its linear memory) and to the host callbacks,
-   * so they can be garbage collected. Afterwards eval, evalWithArgs, compile
-   * and reset throw. Calling it again does nothing.
+   * so they can be garbage collected. Afterwards eval, evalWithArgs, compile,
+   * scriptFlags and reset throw. Calling it again does nothing.
    *
    * @throws Error if a script is running (i.e. when called from one of this
    *   engine's host callbacks); the engine is left untouched, so dispose it
@@ -327,8 +328,8 @@ export class LuaEngine {
   /**
    * Evaluates a Lua script and returns the result.
    *
-   * The script is executed in a fresh Lua environment. Return values
-   * are converted to JavaScript types:
+   * Scripts share one Lua VM but cannot create or change globals; `reset()`
+   * replaces the VM. Return values are converted to JavaScript types:
    * - Lua numbers -> JavaScript number or bigint
    * - Lua strings -> Buffer (binary-safe)
    * - Lua tables -> Array
