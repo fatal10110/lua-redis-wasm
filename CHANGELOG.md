@@ -112,6 +112,11 @@ These inputs were accepted before and now throw when the engine is created:
   now charge 1000 instructions each, so a script that creates 10,000 coroutines
   spends the default budget; raise `maxFuel` if it needs more. See
   [docs/limits.md](docs/limits.md#execution-limits-fuel).
+- **`cmsgpack.pack` running out of heap** (#117) raises `not enough memory`, which
+  a script can catch, and the engine stays usable, as with `cjson.encode`. Before,
+  `eval` threw `RuntimeError: Aborted()` and the engine was unusable; a failure
+  while Lua built the packed string also leaked the pack buffer. See
+  [docs/limits.md](docs/limits.md).
 
 ## [2.1.0] - 2026-09-27
 

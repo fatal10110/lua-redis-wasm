@@ -56,7 +56,9 @@ All limits are enforced by the WASM runtime.
   per engine.
 - A script that exhausts the heap fails with an ordinary `not enough memory`
   error and the engine stays usable; this includes `cjson.encode` of a value
-  that expands into a document too large for the heap.
+  that expands into a document too large for the heap, and `cmsgpack.pack`,
+  which builds each argument in a buffer of up to twice its packed size before
+  Lua copies it into the result.
 - Because Lua 5.1 has no emergency garbage collection, the engine runs a full
   collection after any evaluation that leaves more than 16 MiB of Lua memory in
   use, so a heavy script's garbage (whether it succeeded, failed, or caught and
@@ -67,8 +69,6 @@ All limits are enforced by the WASM runtime.
   `evalWithArgs` throw a `RangeError`; KEYS/ARGV that fit as bytes but not as
   Lua strings reply `ERR not enough memory to set KEYS/ARGV`. In both cases the
   engine stays usable.
-- `cmsgpack.pack` still aborts when it runs out of heap (as with Redis's
-  aborting allocator), which makes the engine unusable.
 
 ## Stack limits
 These come from the Lua 5.1 build in `vendor/valkey/deps/lua` (`luaconf.h`):
