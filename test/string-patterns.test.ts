@@ -115,6 +115,15 @@ add('find', 'a', '[]')
 add('find', 'a', '[^]')
 add('find', 'a', '[a%')
 add('find', 'a]', '%f[%]]')
+-- Back-references: equal, different at one byte, or longer than the rest.
+for _, second in ipairs({'0123456789abcdefghij', 'x123456789abcdefghij', '0123456x89abcdefghij',
+  '01234567x9abcdefghij', '0123456789abcdefghix', '0123456789abcdefghi', '0123456789\\0bcdefghij'}) do
+  add('find', '<0123456789abcdefghij>' .. second, '<(.-)>%1')
+end
+out[#out + 1] = show((string.find('ab\\0\\255cdefgh,ab\\0\\255cdefgh', '(.-),%1')))
+out[#out + 1] = show((string.find('ab\\0\\255cdefgh,ab\\0\\254cdefgh', '^(.-),%1')))
+add('find', 'aXbXa', '(a)X(b)X%1')
+add('find', 'abc', '()%1')
 return out
 `;
 const REPLY = [
@@ -171,6 +180,17 @@ const REPLY = [
   "false|malformed pattern (missing ']')",
   "false|malformed pattern (missing ']')",
   "true|2|1",
+  "true|1|42|0123456789abcdefghij",
+  "true|nil",
+  "true|nil",
+  "true|nil",
+  "true|nil",
+  "true|nil",
+  "true|nil",
+  "1",
+  "nil",
+  "true|1|5|a|b",
+  "true|nil",
 ];
 
 for (const profile of PROFILES) {

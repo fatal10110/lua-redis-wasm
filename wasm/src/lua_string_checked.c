@@ -11,8 +11,9 @@
  * call first (or, for a scan, right after) counts what it costs in matcher
  * steps, and every STEPS_PER_CHARGE steps charge the budget like FUEL_HOOK_STEP
  * instructions. The matcher's code is the vendored one, so its results and error
- * messages are too; only the end of a [set] is found by a copy, charged_set_end.
- * string.find, match, gmatch, gfind and gsub all go through it.
+ * messages are too; only the end of a [set] is found, and a back-reference compared,
+ * by copies: charged_set_end and charged_match_capture. string.find, match, gmatch,
+ * gfind and gsub all go through it.
  *
  * A plain string.find (no special characters, or plain = true) does not use the
  * matcher but lmemfind, which can take the product of the two lengths (#145). It
@@ -57,7 +58,7 @@ static void charge_steps(lua_State *L, size_t steps) {
 /* match() goes on to the next pattern item without calling itself after a single
  * item, `x?`, %f, %b and %1. Each of these must cost at least one step, however
  * short it is, or a pattern of many such items is free: this function covers the
- * first three and the next two functions the others.
+ * first three, charged_matchbalance and charged_match_capture the others.
  *
  * classend() or charged_set_end(), which returned `end`, has read the pattern item
  * from `p`. */
@@ -100,14 +101,6 @@ static const char *charged_matchbalance(lua_State *L, const char *s, const char 
   return res;
 }
 
-/* match_capture() is about to compare a capture with the rest of the subject,
- * which it does if the capture is not longer. */
-static void charge_match_capture(lua_State *L, ptrdiff_t len, ptrdiff_t rest) {
-  if ((size_t)rest >= (size_t)len) {
-    charge_steps(L, 1 + (size_t)len / BYTES_PER_STEP);
-  }
-}
-
 /* The length of the common start of `a` and `b`, which both have `len` bytes. */
 static size_t common_prefix(const char *a, const char *b, size_t len) {
   size_t i = 0;
@@ -123,6 +116,21 @@ static size_t common_prefix(const char *a, const char *b, size_t len) {
     i++;
   }
   return i;
+}
+
+/* The comparison of match_capture(): the capture of `len` bytes at `init` with the
+ * subject at `s`. Returns the end of the match, or NULL. As in charged_lmemfind,
+ * memcmp is replaced to charge the bytes that were equal, plus one step: a long
+ * capture that differs at once costs next to nothing. The `len` of a position
+ * capture is negative and, as size_t, longer than any subject. */
+static const char *charged_match_capture(lua_State *L, const char *init, ptrdiff_t len,
+                                         const char *s, const char *src_end) {
+  if ((size_t)(src_end - s) < (size_t)len) {
+    return NULL;
+  }
+  size_t equal = common_prefix(init, s, (size_t)len);
+  charge_steps(L, 1 + equal / BYTES_PER_STEP);
+  return equal == (size_t)len ? s + len : NULL;
 }
 
 /* lmemfind() of lstrlib.c, charged for the bytes it really looks at: how far a
@@ -203,13 +211,13 @@ static const char *charged_strpbrk(lua_State *L, const char *p, const char *set)
 #define matchbalance_CALLED(ms, s, p) \
   charged_matchbalance((ms)->L, s, p, (ms)->src_end, matchbalance(ms, s, p))
 
-/* check_capture raises match_capture's own error for a bad index. */
+/* check_capture raises match_capture's own error for a bad index. The vendored
+ * function stays without a caller. */
 #define match_capture(ms, s, l) HOOKED(match_capture, DECL_##l)(ms, s, l)
-#define match_capture_DECLARED(ms, s, l) match_capture(ms, s, l)
-#define match_capture_CALLED(ms, s, l)                                                   \
-  (charge_match_capture((ms)->L, (ms)->capture[check_capture(ms, l)].len,                \
-                        (ms)->src_end - (s)),                                            \
-   match_capture(ms, s, l))
+#define match_capture_DECLARED(ms, s, l) __attribute__((unused)) match_capture(ms, s, l)
+#define match_capture_CALLED(ms, s, l)                                       \
+  charged_match_capture((ms)->L, (ms)->capture[check_capture(ms, l)].init,   \
+                        (ms)->capture[check_capture(ms, l)].len, s, (ms)->src_end)
 
 /* gsub's replacement string (argument 3), read once per match: a long one made
  * of empty captures costs time but adds nothing to the result. */
