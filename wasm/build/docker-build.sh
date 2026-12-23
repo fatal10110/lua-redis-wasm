@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
-IMAGE_NAME="emscripten/emsdk:6.0.1"
+. "$ROOT_DIR/wasm/build/emsdk-image.sh"
 
 # emscripten/emsdk publishes multi-arch images (amd64 + arm64), so build on the
 # host architecture natively — no qemu emulation (which segfaults the compiler on
@@ -10,5 +10,5 @@ IMAGE_NAME="emscripten/emsdk:6.0.1"
 PLATFORM="${DOCKER_PLATFORM:-}"
 
 # Run the build inside Docker, mounting the repo.
-docker run $PLATFORM --rm -v "$ROOT_DIR":/work -w /work "$IMAGE_NAME" \
+docker run $PLATFORM --rm -v "$ROOT_DIR":/work -w /work "$EMSDK_IMAGE" \
   /bin/sh -c "./wasm/build/build.sh"
