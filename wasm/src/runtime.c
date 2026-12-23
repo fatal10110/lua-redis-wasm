@@ -693,8 +693,8 @@ static void remove_package_entry(lua_State *L, const char *name) {
 // flag toggles one of the behaviors that actually differ across Redis
 // 6.2-8.x and Valkey; everything else is constant. Default reproduces the
 // historical behavior (os loaded, `server` alias present, print stripped),
-// which matches Valkey 8.0/8.1 except for the redis.log arity error and the
-// redis.call / redis.pcall bad-argument error, which keep the Redis wording
+// which matches Valkey 8.0/8.1 except for the redis.log and redis.setresp arity
+// errors and the redis.call / redis.pcall bad-argument error, which keep the Redis wording
 // ("redis.log() requires ...", "Lua redis lib command arguments ...", no
 // COMPAT_VALKEY_WORDING).
 #define COMPAT_PRINT 0x1u        // keep Lua `print` (Redis 6.2 only)
@@ -707,9 +707,9 @@ static void remove_package_entry(lua_State *L, const char *name) {
 #define COMPAT_TABLE_ERRORS 0x10u
 // Error wording only, set from the profile (no CompatOverrides field):
 #define COMPAT_LOG_DEBUG_LEVEL 0x20u // redis.log: "Invalid debug level." (Redis 6.2-7.2)
-// Valkey 8.0+ wording: redis.log's "server.log() requires ..." and, with table
-// errors, the redis.call / redis.pcall "Command arguments must be strings or
-// integers".
+// Valkey 8.0+ wording: "server.log() requires ...", "server.setresp() requires
+// ..." and, with table errors, the redis.call / redis.pcall "Command arguments
+// must be strings or integers".
 #define COMPAT_VALKEY_WORDING 0x40u
 #define COMPAT_SHEBANG 0x80u // `#!lua flags=...` first line (Redis 7.0+)
 // Valkey 9.0's shebang rules and wording (see shebang.c), set from the profile

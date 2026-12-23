@@ -225,11 +225,18 @@ an integer, so a non-integer numeric prop reads back truncated.
   - the Valkey profiles name `server.log()` in the arity error
     (`server.log() requires two arguments or more.`), the Redis ones
     `redis.log()`.
+  - `redis.setresp` with no argument or more than one raises
+    `server.setresp() requires one argument.` on the Valkey profiles and
+    `redis.setresp() requires one argument.` on the Redis ones. Its one argument
+    is read with `lua_tonumber` and truncated in every version, so `3.7` and
+    `'3'` select RESP3, and anything that does not give 2 or 3 (`nil`, `'abc'`,
+    `4`) raises `RESP version must be 2 or 3.`
   - The `Invalid debug level.` / `Invalid log level.` choice and the Valkey
-    wording (`server.log()`, `Command arguments ...`, `... for this call`)
-    follow the profile only (there is no override); with no profile it is the
-    Redis 7.4+ wording (`redis.log()`, `Invalid log level.`, `Lua redis lib
-    command arguments ...`, `... for this redis lib call`). The Redis 6.2
+    wording (`server.log()`, `server.setresp()`, `Command arguments ...`, `...
+    for this call`) follow the profile only (there is no override); with no
+    profile it is the Redis 7.4+ wording (`redis.log()`, `redis.setresp()`,
+    `Invalid log level.`, `Lua redis lib command arguments ...`, `... for this
+    redis lib call`). The Redis 6.2
     `redis.pcall` form (`@user_script: <line>: Lua redis() ...`, `... for
     redis.call()`) follows `compat.tableErrors` instead, like the other 6.2
     forms above: `redis-8.0` or `valkey-8.0` with `tableErrors: false` gets it,

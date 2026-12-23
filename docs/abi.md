@@ -161,8 +161,11 @@ and the C side raises them as ordinary Lua errors.
     table, with `ERR ` added when the message does not start with a code).
 
 - `host_redis_setresp(version) -> ptr_len`
-  - Input: the RESP version the script switched to (2 or 3).
-  - Output: as `host_redis_log`. On failure the protocol is not switched.
+  - Input: the RESP version the script switched to (2 or 3), or 2 when an eval
+    starts after a script that left RESP3.
+  - Output: as `host_redis_log`. On failure the protocol is not switched, except
+    at the start of an eval: that switch to RESP2 always happens, and WASM frees
+    the message and ignores the failure.
 
 - `host_sha1hex(ptr, len) -> ptr_len`
   - Input: raw bytes.

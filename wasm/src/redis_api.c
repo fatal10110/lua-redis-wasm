@@ -28,9 +28,10 @@ static uint32_t g_resp_version = 2;
 static int g_table_errors = 0;
 /* Error wording of the profile (compat flags, snapshot by register_redis_api):
  * "Invalid debug level." (Redis 6.2-7.2) instead of "Invalid log level.", and
- * the Valkey 8.0+ wording: "server.log()" instead of "redis.log()" in the
- * redis.log arity error and, with table errors, "Command arguments must be
- * strings or integers" for a bad redis.call / redis.pcall argument. */
+ * the Valkey 8.0+ wording: "server.log()" / "server.setresp()" instead of
+ * "redis.log()" / "redis.setresp()" in their arity errors and, with table
+ * errors, "Command arguments must be strings or integers" for a bad redis.call /
+ * redis.pcall argument. */
 static int g_log_debug_level = 0;
 static int g_valkey_wording = 0;
 /* Format of number arguments (compat flags, snapshot by register_redis_api):
@@ -67,8 +68,16 @@ uint32_t redis_resp_version(void) {
   return g_resp_version;
 }
 
+/* Every script starts in RESP2. A host that followed the last script to RESP3
+ * is told about the switch back (#114). It cannot refuse it, and no script runs
+ * yet that could get the error, so a failure is dropped. */
 void redis_reset_resp_version(void) {
+  if (g_resp_version == 2) {
+    return;
+  }
   g_resp_version = 2;
+  PtrLen failure = host_redis_setresp(2);
+  free_mem(failure.ptr); /* the message, or 0 */
 }
 
 /* Raises `msg` without luaL_error's "user_script:N:" position prefix; the
@@ -896,14 +905,22 @@ static int l_redis_status_reply(lua_State *L) {
   return return_single_field_table(L, "ok");
 }
 
-/* redis.setresp(2|3). An unsupported version raises "RESP version must be 2
- * or 3.", ERR-coded with table errors (Redis 7.0+) and bare as in Redis 6.2
- * (luaSetResp, see raise_api_error). */
+/* redis.setresp(2|3). Mirrors Redis's luaSetResp: exactly one argument, read
+ * with lua_tonumber (0 for anything that is not a number or a numeric string)
+ * and truncated to an int. The errors are ERR-coded with table errors (Redis
+ * 7.0+) and bare as in Redis 6.2 (see raise_api_error); Valkey 8.0+ names
+ * "server.setresp()" in the arity error. */
 static int l_redis_setresp(lua_State *L) {
-  uint32_t next = (uint32_t)luaL_checkinteger(L, 1);
-  if (next != 2 && next != 3) {
+  if (lua_gettop(L) != 1) {
+    return raise_api_error(L, g_valkey_wording ? "server.setresp() requires one argument."
+                                                : "redis.setresp() requires one argument.");
+  }
+  /* Range-check the double before the conversion, as in l_redis_log. */
+  lua_Number raw_version = lua_tonumber(L, 1);
+  if (!(raw_version >= 2 && raw_version < 4)) {
     return raise_api_error(L, "RESP version must be 2 or 3.");
   }
+  uint32_t next = (uint32_t)raw_version;
   /* Notify the host so it can match reply shapes; switch only if it accepted. */
   PtrLen failure = host_redis_setresp(next);
   if (failure.len != 0) {

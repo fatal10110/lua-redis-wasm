@@ -273,6 +273,10 @@ export type RedisHost = {
    * encoder still flips its own RESP mode; this hook lets the host match the
    * reply shapes it returns from `redisCall`/`redisPcall` to the new protocol.
    * A throw rejects the switch and is raised in the script as a Lua error.
+   *
+   * Every script starts in RESP2, so it is also called with `2` when an eval
+   * starts after a script that left RESP3. A throw from that call is ignored:
+   * the eval runs, in RESP2.
    */
   onSetResp?: (version: 2 | 3) => void;
 };
@@ -513,8 +517,8 @@ export type EngineOptions = {
 
   /**
    * Redis/Valkey version whose Lua sandbox behavior to emulate. Default:
-   * ≈ valkey-8.0, except that the `redis.log` arity error names `redis.log()`
-   * (Redis wording) instead of `server.log()`, and a bad `redis.call` /
+   * ≈ valkey-8.0, except that the `redis.log` and `redis.setresp` arity errors
+   * say `redis.` (Redis wording) instead of `server.`, and a bad `redis.call` /
    * `redis.pcall` argument says "Lua redis lib command arguments ..." (Redis
    * wording).
    */
@@ -566,8 +570,8 @@ export type StandaloneOptions = {
 
   /**
    * Redis/Valkey version whose Lua sandbox behavior to emulate. Default:
-   * ≈ valkey-8.0, except that the `redis.log` arity error names `redis.log()`
-   * (Redis wording) instead of `server.log()`, and a bad `redis.call` /
+   * ≈ valkey-8.0, except that the `redis.log` and `redis.setresp` arity errors
+   * say `redis.` (Redis wording) instead of `server.`, and a bad `redis.call` /
    * `redis.pcall` argument says "Lua redis lib command arguments ..." (Redis
    * wording).
    */
@@ -618,8 +622,8 @@ export type LoadOptions = {
 
   /**
    * Redis/Valkey version whose Lua sandbox behavior to emulate. Default:
-   * ≈ valkey-8.0, except that the `redis.log` arity error names `redis.log()`
-   * (Redis wording) instead of `server.log()`, and a bad `redis.call` /
+   * ≈ valkey-8.0, except that the `redis.log` and `redis.setresp` arity errors
+   * say `redis.` (Redis wording) instead of `server.`, and a bad `redis.call` /
    * `redis.pcall` argument says "Lua redis lib command arguments ..." (Redis
    * wording).
    */

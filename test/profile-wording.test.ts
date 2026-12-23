@@ -11,7 +11,7 @@
  *   Redis 7 error model, so they follow `compat.tableErrors`);
  * - "Invalid debug level." up to Redis 7.2, "Invalid log level." from Redis
  *   7.4 and Valkey 8.0;
- * - Valkey 8.0+ names "server.log()" in the arity error;
+ * - Valkey 8.0+ names "server.log()" and "server.setresp()" in the arity errors;
  * - redis.status_reply shares error_reply's argument check in every version
  *   (luaRedisReturnSingleFieldTable): a bad call returns the same error table
  *   (#82);
@@ -63,7 +63,7 @@ type Wording = {
   table: boolean;
   /** "Invalid debug level." (Redis <= 7.2) instead of "Invalid log level.". */
   debugLevel: boolean;
-  /** "server.log()" (Valkey 8.0+) instead of "redis.log()" in the arity error. */
+  /** "server.log()" / "server.setresp()" (Valkey 8.0+) instead of "redis." in the arity errors. */
   serverLog: boolean;
 };
 
@@ -86,6 +86,10 @@ function logMessages(w: Wording): { arity: string; level: string; type: string }
   };
 }
 
+function setrespArity(w: Wording): string {
+  return `${w.serverLog ? "server" : "redis"}.setresp() requires one argument.`;
+}
+
 // Caught with pcall, a redis.log error is the message itself, ERR-coded only
 // in the Redis 7 error model.
 function assertLogErrors(engine: LuaEngine, w: Wording): void {
@@ -99,7 +103,12 @@ function assertLogErrors(engine: LuaEngine, w: Wording): void {
   assert.equal(caught(", 4, 'msg'"), prefix + m.level);
   assert.equal(caught(", 0/0, 'msg'"), prefix + m.level);
   // redis.setresp's version error follows the same rule (luaSetResp).
-  assert.equal(text(engine.eval("local ok, e = pcall(redis.setresp, 4) return e")), `${prefix}RESP version must be 2 or 3.`);
+  const setresp = (args: string) => text(engine.eval(`local ok, e = pcall(redis.setresp${args}) return e`));
+  assert.equal(setresp(", 4"), `${prefix}RESP version must be 2 or 3.`);
+  assert.equal(setresp(", 'abc'"), `${prefix}RESP version must be 2 or 3.`);
+  // Its arity error names server.setresp() like server.log() (#109).
+  assert.equal(setresp(""), prefix + setrespArity(w));
+  assert.equal(setresp(", 3, 'x'"), prefix + setrespArity(w));
 }
 
 function assertErrorReply(engine: LuaEngine, w: Wording): void {
@@ -267,6 +276,8 @@ for (const [profile, w] of PROFILES) {
     // first word is not the code: Redis 6.2 sends "-ERR Error running script
     // ..." (#83).
     assertErr(engine.eval("\nredis.setresp(4)"), "RESP version must be 2 or 3.", "ERR", 2);
+    assertErr(engine.eval("\nredis.setresp()"), setrespArity(w), "ERR", 2);
+    assertErr(engine.eval("\nredis.setresp(3, 'x')"), setrespArity(w), "ERR", 2);
   });
 }
 

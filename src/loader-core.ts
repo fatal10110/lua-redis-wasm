@@ -102,8 +102,8 @@ export type WasmExports = {
    * behavior to emulate). Bitmask: 0x1 keep `print`, 0x2 expose `os`, 0x4
    * `server` alias, 0x8 reseed `math.random` per script (reseedRandom), 0x10
    * Redis 7 error model (tableErrors), 0x20 "Invalid debug level." wording
-   * (Redis <= 7.2), 0x40 Valkey wording ("server.log()" arity error,
-   * redis.pcall "Command arguments must be ..."), 0x80 `#!lua` shebang line
+   * (Redis <= 7.2), 0x40 Valkey wording ("server.log()" / "server.setresp()"
+   * arity errors, redis.pcall "Command arguments must be ..."), 0x80 `#!lua` shebang line
    * (shebang), 0x100 Valkey 9.0's shebang rules, 0x200 `%.17g` number
    * arguments, 0x400 shortest number arguments without the integer path (both
    * numberArgFormat; neither bit: Redis 7.2.5+ / Valkey). 0x20/0x40/0x100 are
