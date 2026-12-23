@@ -239,8 +239,10 @@ as it was. It works in standalone engines too. No limit applies to the
 script's size other than the WASM heap, as for `eval` (`maxArgBytes` covers
 `KEYS`/`ARGV` only).
 
-The engine keeps no script cache: the host keeps the scripts by SHA1 and runs
-them with `eval`, which compiles the script again. A host's `SCRIPT LOAD`:
+The engine has no `EVALSHA`: the host keeps the scripts by SHA1 and runs them
+with `eval`. The engine caches compiled scripts internally, so that `eval` does
+not parse the script again (see [limits.md](limits.md#script-cache)). A host's
+`SCRIPT LOAD`:
 
 ```ts
 import { createHash } from "node:crypto";

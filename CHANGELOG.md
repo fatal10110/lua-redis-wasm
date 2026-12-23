@@ -70,6 +70,15 @@ This changes the type declarations only:
   `LuaEngine.createStandalone`. TypeScript now also rejects a class that extends
   either one, and `InstanceType<typeof LuaEngine>`; write `LuaEngine` for that.
 
+This changes the speed only:
+
+- **A script that runs again is not parsed again** (#121). The engine caches the
+  compiled form of the scripts passed to `eval`, `evalWithArgs` and `compile`: at
+  most 256 scripts and 4 MiB, emptied by `reset()` and `dispose()`. An 8 KB script
+  that does almost nothing takes about 40 us per eval instead of 200 us. Results,
+  errors and fuel do not change, and a script that needs the cache's part of the
+  heap still gets it. See [docs/limits.md](docs/limits.md#script-cache).
+
 ### Deprecated
 
 - **`load()` and `LuaWasmModule`** (#119): use `LuaEngine.create` or

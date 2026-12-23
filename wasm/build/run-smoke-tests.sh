@@ -31,15 +31,15 @@ for file in $LUA_MODULES; do
 done
 MODULE_FILES="$MODULE_FILES $ROOT_DIR/vendor/valkey/deps/fpconv/fpconv_dtoa.c" # redis.call number args
 
-COMMON_SRC="$ROOT_DIR/wasm/src/runtime.c $ROOT_DIR/wasm/src/redis_api.c $ROOT_DIR/wasm/src/redis_math.c $ROOT_DIR/wasm/src/shebang.c $ROOT_DIR/wasm/src/byte_buffer.c $ROOT_DIR/wasm/src/lua_cmsgpack_checked.c $ROOT_DIR/wasm/src/lua_cjson_checked.c $ROOT_DIR/wasm/src/lua_string_checked.c $ROOT_DIR/wasm/src/tests/test_host_stubs.c $VALKEY_SRC/rand.c $CORE_FILES $LIB_FILES $MODULE_FILES"
+COMMON_SRC="$ROOT_DIR/wasm/src/runtime.c $ROOT_DIR/wasm/src/redis_api.c $ROOT_DIR/wasm/src/redis_math.c $ROOT_DIR/wasm/src/shebang.c $ROOT_DIR/wasm/src/script_cache.c $ROOT_DIR/wasm/src/byte_buffer.c $ROOT_DIR/wasm/src/lua_cmsgpack_checked.c $ROOT_DIR/wasm/src/lua_cjson_checked.c $ROOT_DIR/wasm/src/lua_string_checked.c $ROOT_DIR/wasm/src/tests/test_host_stubs.c $VALKEY_SRC/rand.c $CORE_FILES $LIB_FILES $MODULE_FILES"
 
 mkdir -p "$OUT_DIR"
 
 # LUA_REDIS_WASM_TESTING exposes test-only hooks from runtime.c (e.g.
 # test_unprotected_error); the production build never defines it.
-for test in runtime_smoke runtime_eval_smoke runtime_eval_args_smoke modules_smoke redis_math_smoke runtime_panic_smoke byte_buffer_smoke; do
-  emcc -O2 -DENABLE_CJSON_GLOBAL -DLUA_REDIS_WASM_TESTING -sENVIRONMENT=node -sEXIT_RUNTIME=1 \
-    -sSTACK_SIZE=2097152 -Wl,--stack-first \
+for test in runtime_smoke runtime_eval_smoke runtime_eval_args_smoke modules_smoke redis_math_smoke runtime_panic_smoke script_cache_smoke byte_buffer_smoke; do
+  emcc -O2 -DENABLE_CJSON_GLOBAL -DLUA_REDIS_WASM_TESTING -sENVIRONMENT=node -sEXIT_RUNTIME=1 -sINITIAL_MEMORY=67108864 -sABORTING_MALLOC=0 \
+    -sSTACK_SIZE=2097152 -Wl,--stack-first -Wl,--wrap=sbrk \
     -I"$ROOT_DIR/wasm/include" -I"$LUA_SRC_DIR" -I"$LUA_DEPS" -I"$VALKEY_SRC" \
     "$ROOT_DIR/wasm/src/tests/$test.c" $COMMON_SRC \
     -o "$OUT_DIR/$test.js"

@@ -159,6 +159,25 @@ test("compile(): the script does not run and the Lua VM is left as it was", asyn
   assert.deepEqual(engine.evalWithArgs("return {KEYS[1], ARGV[1]}", ["k"], ["a"]), [Buffer.from("k"), Buffer.from("a")]);
 });
 
+test("compile(): a following eval does not parse the script again", async () => {
+  // Parsing many constants leaves garbage that loading a cached script does not:
+  // the script replies with the Lua memory (KB) in use once it is loaded.
+  const constants = Array.from({ length: 2000 }, (_, i) => `'constant ${i}'`).join(",");
+  const script = `local count = collectgarbage('count') local t = {${constants}} return count`;
+  const collect = "collectgarbage('collect') collectgarbage('stop') return collectgarbage('count')";
+  const loadCost = async (compiled: boolean): Promise<number> => {
+    const engine = await LuaEngine.createStandalone();
+    if (compiled) {
+      assert.equal(engine.compile(script), null);
+    }
+    const before = engine.eval(collect) as number;
+    return (engine.eval(script) as number) - before;
+  };
+  const parsed = await loadCost(false);
+  const cached = await loadCost(true);
+  assert.ok(cached < parsed * 0.75, `loading took ${cached} KB after compile(), ${parsed} KB without`);
+});
+
 test("compile(): refused while a script runs, like eval", async () => {
   const nested: ReplyValue[] = [];
   let engine!: LuaEngine;

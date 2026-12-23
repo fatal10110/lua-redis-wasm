@@ -8,6 +8,7 @@
 #include "byte_buffer.h"
 #include "redis_api.h"
 #include "redis_math.h"
+#include "script_cache.h"
 #include "shebang.h"
 #include <lauxlib.h>
 #include <lstate.h> /* lua_State internals: errfunc, see fuel_hook */
@@ -649,7 +650,10 @@ static void remove_package_entry(lua_State *L, const char *name) {
 static uint32_t g_compat_flags =
     COMPAT_OS | COMPAT_SERVER_ALIAS | COMPAT_TABLE_ERRORS | COMPAT_SHEBANG;
 
-void set_compat(uint32_t flags) { g_compat_flags = flags; }
+void set_compat(uint32_t flags) {
+  g_compat_flags = flags;
+  script_cache_clear(); /* COMPAT_SHEBANG decides which part of a script is compiled */
+}
 
 int compat_table_errors(void) { return (g_compat_flags & COMPAT_TABLE_ERRORS) != 0; }
 
@@ -1269,6 +1273,7 @@ static int setup_state_body(lua_State *L) {
   g_error_handler_ref = store_cfunction(L, script_error_handler);
   g_encode_reply_ref = store_cfunction(L, encode_reply_body);
   g_collect_garbage_ref = store_cfunction(L, collect_garbage);
+  script_cache_open(L);
   return 0;
 }
 
@@ -1333,6 +1338,7 @@ int32_t close_vm(void) {
     lua_close(g_state);
     g_state = NULL;
   }
+  script_cache_clear();
   return 0;
 }
 
@@ -1414,7 +1420,8 @@ static ShebangStatus parse_shebang(const char *script, size_t script_len, Sheban
 /* Loads the script as the chunk "@user_script", like Redis (luaCreateFunction
  * in Valkey 8.0's src/eval.c, same in Redis 7.2.4 and in 6.2's src/scripting.c
  * since 6.2.7; 6.2.0-6.2.6 wrapped the body in a function, which is not
- * emulated, #99), without its shebang line.
+ * emulated, #99), without its shebang line. A script loaded before comes from
+ * the cache (script_cache.c); one that fails to compile is never in it.
  * Pushes the compiled function and returns 0, or returns non-zero with the
  * error reply in `error` (the Lua stack may then hold a message). Runs no script
  * code, so neither the fuel hook nor the error handler runs. */
@@ -1431,10 +1438,14 @@ static int load_script(lua_State *L, const char *script, size_t script_len, PtrL
   if (status == SHEBANG_BAD || status == SHEBANG_NO_MEM) {
     return -1;
   }
+  if (script_cache_load(L, script, script_len)) {
+    return 0;
+  }
   if (luaL_loadbuffer(L, script + shebang.len, script_len - shebang.len, "@user_script") != 0) {
     *error = reply_compile_error(L);
     return -1;
   }
+  script_cache_store(L, script, script_len);
   return 0;
 }
 
@@ -1556,7 +1567,8 @@ static int32_t rebuild_vm(void) {
 /* Runs fn with the panic handler armed (see vm_panic). After a panic the VM is
  * rebuilt and the reply is an error naming the Lua error. The VM is also
  * rebuilt when its garbage cannot be collected (see collect_if_heap_high):
- * nothing but KEYS/ARGV outlives a script, so a fresh VM behaves the same.
+ * nothing but KEYS/ARGV and the cached scripts outlives a script, so a fresh VM
+ * behaves the same.
  * Refuses to run while another eval is active (see g_eval_active). */
 static PtrLen run_guarded(GuardedFn fn, void *arg) {
   if (g_eval_active) {
@@ -1619,10 +1631,11 @@ PtrLen eval_with_args(uint32_t script_ptr, uint32_t script_len, uint32_t args_pt
   return run_guarded(run_script_guarded, &run);
 }
 
-/* Body of compile(): loads the script and drops the compiled function. Nothing
- * else is touched: no fuel reset (loading runs no hook), no KEYS/ARGV, no RESP
- * version or random seed, and the Lua stack is left as it was. The garbage the
- * load made is collected by run_guarded like an eval's. */
+/* Body of compile(): loads the script, which caches it for the evals that
+ * follow, and drops the function. Nothing else is touched: no fuel reset (loading
+ * runs no hook), no KEYS/ARGV, no RESP version or random seed, and the Lua stack
+ * is left as it was. The garbage the load made is collected by run_guarded like
+ * an eval's. */
 static PtrLen compile_script_guarded(void *arg) {
   ScriptRun *run = (ScriptRun *)arg;
   if (!g_state) {

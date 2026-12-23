@@ -148,6 +148,23 @@ await runScript(slow, 5000).catch((error) => console.log(error.message)); // scr
   Lua strings reply `ERR not enough memory to set KEYS/ARGV`. In both cases the
   engine stays usable.
 
+## Script cache
+The engine keeps the compiled form of the scripts it has run or checked with
+`compile()`, so running the same bytes again does not parse them again. There is
+no API for it, and no run differs: each gets a function of its own, and errors,
+fuel and globals protection are the same. Only `collectgarbage('count')` can show
+it, as parsing leaves garbage that a cached script does not.
+- It holds at most 256 scripts and 4 MiB, source and compiled form together. The
+  oldest scripts make room for new ones; a script that does not fit is parsed on
+  every eval.
+- It is in the last 4 MiB of the heap, which are used last. A script that needs
+  that memory gets it, in the middle of its run too: the cache is dropped and
+  the script goes on. The heap never shrinks, so from then on the engine runs
+  without the cache; only a new engine has one again. Shortly before that point
+  a cached script is already parsed again, when making its function from the
+  compiled form could need that memory.
+- `reset()` and `dispose()` empty it. Scripts that fail to compile are not kept.
+
 ## Stack limits
 These come from the Lua 5.1 build in `vendor/valkey/deps/lua` (`luaconf.h`):
 - Lua stack slots usable by a C function (`lua_checkstack`): 8000
