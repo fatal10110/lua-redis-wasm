@@ -206,6 +206,11 @@ test("maxFuel: each loop of the matcher is charged for its length", FUEL_TIMEOUT
     "frontier set": "return string.find(string.rep('a', 20), '%f[' .. string.rep('b', 1e6) .. ']')",
     "back-reference": "local s = '(' .. string.rep('a', 5e5) .. ')'\nreturn string.find(string.rep(s, 12), '^(%b())' .. string.rep('%1', 11))",
     "replacement string": "return string.gsub(string.rep('a', 1000), '(b*)', string.rep('%1', 1000))",
+    // Many short items, which the matcher passes over without calling itself.
+    "back-references to an empty capture": "return string.find('x', '^(b*)' .. string.rep('%1', 1.1e6))",
+    "back-references to one byte": "return string.find(string.rep('a', 1.2e6), '^(a)' .. string.rep('%1', 1.1e6))",
+    "optional items at the end": "return string.find('', string.rep('a?', 1.1e6))",
+    "short frontiers": "return string.find('a', '^a' .. string.rep('%f[%z]', 1.1e6))",
   };
   for (const [name, script] of Object.entries(killed)) {
     const reply = engine.eval(script);

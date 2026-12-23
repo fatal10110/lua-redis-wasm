@@ -23,8 +23,8 @@
 #include "redis_api.h"
 
 /* Matcher steps that cost as much fuel as one VM instruction. The default
- * budget is then 100 million steps: an ordinary pattern takes 1 to 10 steps per
- * byte of the subject, so it can pass over about 10 MB, and a pattern that
+ * budget is then 100 million steps: an ordinary pattern takes 1 to 15 steps per
+ * byte of the subject, so it can pass over at least 6 MB, and a pattern that
  * backtracks is killed after 0.1 to 2 seconds. */
 #define STEPS_PER_INSTRUCTION 10
 #define STEPS_PER_CHARGE (FUEL_HOOK_STEP * STEPS_PER_INSTRUCTION)
@@ -50,9 +50,14 @@ static void charge_steps(lua_State *L, size_t steps) {
   }
 }
 
-/* classend(), which returned `end`, has read the pattern item from `p`. */
+/* match() goes on to the next pattern item without calling itself after a single
+ * item, `x?`, %f, %b and %1. Each of these must cost at least one step, however
+ * short it is, or a pattern of many such items is free: this function covers the
+ * first three and the next two functions the others.
+ *
+ * classend(), which returned `end`, has read the pattern item from `p`. */
 static const char *charged_classend(lua_State *L, const char *p, const char *end) {
-  charge_steps(L, (size_t)(end - p) / BYTES_PER_STEP);
+  charge_steps(L, 1 + (size_t)(end - p) / BYTES_PER_STEP);
   return end;
 }
 
@@ -70,7 +75,7 @@ static const char *charged_matchbalance(lua_State *L, const char *s, const char 
  * which it does if the capture is not longer. */
 static void charge_match_capture(lua_State *L, ptrdiff_t len, ptrdiff_t rest) {
   if ((size_t)rest >= (size_t)len) {
-    charge_steps(L, (size_t)len / BYTES_PER_STEP);
+    charge_steps(L, 1 + (size_t)len / BYTES_PER_STEP);
   }
 }
 
@@ -91,14 +96,14 @@ static void charge_match_capture(lua_State *L, ptrdiff_t len, ptrdiff_t rest) {
 #define match_DECLARED(ms, s, p) match(ms, s, p)
 #define match_CALLED(ms, s, p) match((charge_steps((ms)->L, 1), (ms)), s, p)
 
-/* and one for each character compared with a pattern item, plus the length of
- * the item. Every caller has a MatchState *ms. */
+/* one for each character compared with a pattern item, plus the length of the
+ * item. Every caller has a MatchState *ms. */
 #define singlematch(c, p, ep) HOOKED(singlematch, DECL_##ep)(c, p, ep)
 #define singlematch_DECLARED(c, p, ep) singlematch(c, p, ep)
 #define singlematch_CALLED(c, p, ep) \
   singlematch((charge_steps(ms->L, 1 + (size_t)((ep) - (p)) / BYTES_PER_STEP), (c)), p, ep)
 
-/* Loops over the pattern or the subject: %f reads its [set] right after
+/* and one for each item read, plus its length: %f reads its [set] right after
  * classend, so that charge stands for both. */
 #define classend(ms, p) HOOKED(classend, DECL_##p)(ms, p)
 #define classend_DECLARED(ms, p) classend(ms, p)

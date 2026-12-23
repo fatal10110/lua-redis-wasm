@@ -156,7 +156,7 @@ This changes the type declarations only:
   backtracks heavily, such as `string.find(('a'):rep(20), ('a*'):rep(20) .. 'b')`,
   could block the thread for minutes or longer, whatever `maxFuel` was; now it is
   killed. `string.find` with a pattern, `match`, `gmatch` and `gsub` cost about
-  0.1 to 1 instruction per byte for ordinary patterns; raise `maxFuel` if a script
+  0.1 to 1.5 instructions per byte for ordinary patterns; raise `maxFuel` if a script
   runs them over many megabytes. Results and error messages do not change. A plain
   `string.find` and other C functions are still not charged:
   [docs/limits.md](docs/limits.md#limit-wall-clock-time) shows how to enforce a

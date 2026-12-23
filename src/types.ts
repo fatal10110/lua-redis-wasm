@@ -351,8 +351,10 @@ export type RedisProps = Record<string, RedisProp>;
  */
 export type EngineLimits = {
   /**
-   * Maximum instruction count (fuel) for script execution. Unset or 0 means
-   * the default of 10,000,000 instructions.
+   * Maximum instruction count (fuel) for script execution. Pattern matching
+   * (`string.find` with a pattern, `match`, `gmatch`, `gsub`) costs fuel for the
+   * work it does; see docs/limits.md. Unset or 0 means the default of
+   * 10,000,000 instructions.
    */
   maxFuel?: number;
 

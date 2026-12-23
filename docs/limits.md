@@ -57,12 +57,12 @@ All limits are enforced by the WASM runtime.
   covers `string.find` with a pattern, `string.match`, `string.gmatch` (and its
   alias `gfind`) and `string.gsub`. Ten steps of the matcher cost one
   instruction, charged 1000 instructions at a time; a step is an attempt to match
-  the rest of the pattern, or a character compared with a pattern item. Long
-  `[sets]`, `%b()`, back-references (`%1`) and `gsub` replacement strings add
+  the rest of the pattern, a pattern item read, or a character compared with an
+  item. Long `[sets]`, `%b()`, back-references (`%1`) and `gsub` replacement strings add
   steps for their length.
-- An ordinary pattern costs about 0.1 to 1 instruction per byte of the subject:
-  on 1.1 MB of text, `s:gsub('%s+', ' ')` costs 281,000 and
-  `s:gmatch('(%w+)=(%w+)')` with its loop 1,081,000. A script that runs patterns
+- An ordinary pattern costs about 0.1 to 1.5 instructions per byte of the subject:
+  on 1.1 MB of text, `s:gsub('%s+', ' ')` costs 391,000 and
+  `s:gmatch('(%w+)=(%w+)')` with its loop 1,365,000. A script that runs patterns
   over many megabytes may need a higher `maxFuel`.
 
 ## Limit wall-clock time
