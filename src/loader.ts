@@ -19,7 +19,7 @@ import {
   type EmscriptenModuleFactory,
   type HostImport,
   type WasmExports,
-  type WasmSource
+  type WasmSource,
 } from "./loader-core.js";
 
 export { defaultModulePath, defaultWasmPath };
@@ -47,9 +47,7 @@ async function nodeAssetPath(file: string): Promise<string> {
 }
 
 /** Load the Emscripten glue module factory from the resolved `file://` URL. */
-async function loadGlueFactory(
-  options: LoadOptions
-): Promise<EmscriptenModuleFactory> {
+async function loadGlueFactory(options: LoadOptions): Promise<EmscriptenModuleFactory> {
   const { pathToFileURL } = await import("node:url");
   const modulePath = options.modulePath ?? (await nodeAssetPath("redis_lua.mjs"));
   const moduleUrl = /^[a-z]+:\/\//i.test(modulePath)
@@ -78,7 +76,7 @@ async function wasmSource(options: LoadOptions): Promise<WasmSource> {
     read: async () => {
       const { readFile } = await import("node:fs/promises");
       return new Uint8Array(await readFile(location));
-    }
+    },
   };
 }
 
@@ -93,7 +91,7 @@ async function wasmSource(options: LoadOptions): Promise<WasmSource> {
  */
 export async function loadModule(
   options: LoadOptions,
-  hostImports: Record<string, HostImport>
+  hostImports: Record<string, HostImport>,
 ): Promise<WasmExports> {
   const moduleFactory = await loadGlueFactory(options);
   const wasmModule = await compiledModule(await wasmSource(options));

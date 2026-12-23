@@ -89,7 +89,10 @@ test("coroutine fuel: create and wrap each charge 1000 instructions", TIMEOUT, a
 
 test("coroutine fuel: a rejected argument creates no coroutine and is not charged", TIMEOUT, async () => {
   const engine = await engineFor();
-  assert.equal(engine.eval("local n = 0 for i = 1, 110 do if not pcall(coroutine.create, 1) then n = n + 1 end end return n"), 110);
+  assert.equal(
+    engine.eval("local n = 0 for i = 1, 110 do if not pcall(coroutine.create, 1) then n = n + 1 end end return n"),
+    110,
+  );
 });
 
 test("coroutine fuel: the kill at a creation cannot be caught", TIMEOUT, async () => {
@@ -110,7 +113,10 @@ test("coroutine fuel: the kill at a creation cannot be caught", TIMEOUT, async (
 
 test("coroutine fuel: the kill line is the line of the creating call", TIMEOUT, async () => {
   const engine = await engineFor(undefined, { maxFuel: 2000 });
-  assertKilled(engine.eval("local f = function() end\nlocal a = coroutine.create(f)\n\nlocal b = coroutine.wrap(f)\nreturn 1"), 4);
+  assertKilled(
+    engine.eval("local f = function() end\nlocal a = coroutine.create(f)\n\nlocal b = coroutine.wrap(f)\nreturn 1"),
+    4,
+  );
 });
 
 // Errors, readonly protection and coroutine behavior in one script. The replies

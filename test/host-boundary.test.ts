@@ -57,18 +57,15 @@ test("host boundary: a throwing log handler raises a Lua error; the engine stays
     }),
   );
 
-  const reply = assertErr(
-    engine.eval("redis.log(redis.LOG_NOTICE, 'x')\nreturn 'unreached'"),
-    "log sink down",
-  );
+  const reply = assertErr(engine.eval("redis.log(redis.LOG_NOTICE, 'x')\nreturn 'unreached'"), "log sink down");
   assert.equal(reply.meta?.line, 1);
 
   // It is an ordinary Lua error: pcall catches it and the script continues.
   // Like a redisCall throw, it gets the ERR code in the Redis 7 model (#93).
-  assert.deepEqual(
-    engine.eval("local ok, e = pcall(redis.log, redis.LOG_NOTICE, 'x') return {tostring(ok), e}"),
-    [Buffer.from("false"), Buffer.from("ERR log sink down")],
-  );
+  assert.deepEqual(engine.eval("local ok, e = pcall(redis.log, redis.LOG_NOTICE, 'x') return {tostring(ok), e}"), [
+    Buffer.from("false"),
+    Buffer.from("ERR log sink down"),
+  ]);
   assertUsable(engine);
 });
 
@@ -311,10 +308,10 @@ for (const [label, reply, message] of malformedReplies) {
 
   test(`host boundary: malformed redis.pcall reply (${label}) is returned as an error table`, async () => {
     const engine = (await load()).create(host({ redisPcall: reply }));
-    assert.deepEqual(
-      engine.eval("local r = redis.pcall('GET', 'k') return {type(r), type(r.err)}"),
-      [Buffer.from("table"), Buffer.from("string")],
-    );
+    assert.deepEqual(engine.eval("local r = redis.pcall('GET', 'k') return {type(r), type(r.err)}"), [
+      Buffer.from("table"),
+      Buffer.from("string"),
+    ]);
     const result = assertErr(engine.eval("return redis.pcall('GET', 'k')"), message);
     assert.equal(result.meta, undefined); // returned by the script, not aborted
     assertUsable(engine);
@@ -501,17 +498,26 @@ test("host boundary: a failed return-slot allocation frees the script buffers", 
 
   failAt = 1; // script ok, return slot fails
   assert.throws(() => engine.eval("return 1"), RangeError);
-  assert.deepEqual(allocated.map((p) => freed.has(p)), [true]);
+  assert.deepEqual(
+    allocated.map((p) => freed.has(p)),
+    [true],
+  );
 
   allocated.length = 0;
   failAt = 2; // script + KEYS/ARGV ok, return slot fails
   assert.throws(() => engine.evalWithArgs("return 1", ["k"], ["a"]), RangeError);
-  assert.deepEqual(allocated.map((p) => freed.has(p)), [true, true]);
+  assert.deepEqual(
+    allocated.map((p) => freed.has(p)),
+    [true, true],
+  );
 
   allocated.length = 0;
   failAt = 1; // script ok, KEYS/ARGV fails
   assert.throws(() => engine.evalWithArgs("return 1", ["k"], ["a"]), RangeError);
-  assert.deepEqual(allocated.map((p) => freed.has(p)), [true]);
+  assert.deepEqual(
+    allocated.map((p) => freed.has(p)),
+    [true],
+  );
 
   exports._alloc = realAlloc;
   exports._free_mem = realFree;
@@ -545,7 +551,10 @@ test("host boundary: script buffers are freed when the script raises a host erro
   // script, KEYS/ARGV and the return slot are freed by JS; the error message
   // handed to C (allocated last) is freed by C.
   assert.equal(allocated.length, 4);
-  assert.deepEqual(allocated.slice(0, 3).map((p) => freed.has(p)), [true, true, true]);
+  assert.deepEqual(
+    allocated.slice(0, 3).map((p) => freed.has(p)),
+    [true, true, true],
+  );
 
   exports._alloc = realAlloc;
   exports._free_mem = realFree;
@@ -622,10 +631,14 @@ test("host boundary: an exception escaping WASM marks the engine unusable", asyn
     throw boom;
   };
 
-  assert.throws(() => engine.eval("return 1"), (err: unknown) => err === boom);
+  assert.throws(
+    () => engine.eval("return 1"),
+    (err: unknown) => err === boom,
+  );
   for (const run of [() => engine.eval("return 1"), () => engine.evalWithArgs("return 1")]) {
-    assert.throws(run, (err: unknown) =>
-      err instanceof Error && /LuaEngine is unusable/.test(err.message) && err.cause === boom,
+    assert.throws(
+      run,
+      (err: unknown) => err instanceof Error && /LuaEngine is unusable/.test(err.message) && err.cause === boom,
     );
   }
 });

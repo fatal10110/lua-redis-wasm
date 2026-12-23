@@ -5,11 +5,7 @@
  * @module compat
  */
 
-import type {
-  CompatProfile,
-  CompatOverrides,
-  NumberArgFormat,
-} from "./types.js";
+import type { CompatProfile, CompatOverrides, NumberArgFormat } from "./types.js";
 
 // Compatibility flag bits — must match the COMPAT_* macros in wasm/src/runtime.c
 // (checked by test/shared-constants.test.ts).
@@ -126,9 +122,7 @@ export function validateCompat(compat: CompatOverrides | undefined): void {
   for (const key of COMPAT_BOOLEAN_KEYS) {
     const value = compat?.[key];
     if (value !== undefined && typeof value !== "boolean") {
-      throw new RangeError(
-        `compat.${key} must be a boolean, got ${String(value)}`,
-      );
+      throw new RangeError(`compat.${key} must be a boolean, got ${String(value)}`);
     }
   }
 }

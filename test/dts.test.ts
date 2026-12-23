@@ -14,8 +14,7 @@ const missing = !fs.existsSync(declarations);
 if (missing && process.env.CI) {
   throw new Error(`${declarations} not found: run \`npm run build:ts\` before the tests`);
 }
-const skip =
-  missing && "dist/index.d.ts not built: run `npm run build:ts` (and again after changing src/)";
+const skip = missing && "dist/index.d.ts not built: run `npm run build:ts` (and again after changing src/)";
 
 /** Type-checks `source` as a consumer of the package; returns the error codes. */
 function errorCodes(source: string): number[] {
@@ -42,24 +41,17 @@ function errorCodes(source: string): number[] {
   return [consumer, declarations].flatMap((file) => {
     const sourceFile = program.getSourceFile(file);
     assert.ok(sourceFile, file);
-    return [
-      ...program.getSyntacticDiagnostics(sourceFile),
-      ...program.getSemanticDiagnostics(sourceFile),
-    ].map((diagnostic) => diagnostic.code);
+    return [...program.getSyntacticDiagnostics(sourceFile), ...program.getSemanticDiagnostics(sourceFile)].map(
+      (diagnostic) => diagnostic.code,
+    );
   });
 }
 
 /** Top-level declarations of dist/index.d.ts by name, and the exported names. */
 function parseDeclarations() {
-  const file = ts.createSourceFile(
-    declarations,
-    fs.readFileSync(declarations, "utf8"),
-    ts.ScriptTarget.ES2022,
-    true
-  );
+  const file = ts.createSourceFile(declarations, fs.readFileSync(declarations, "utf8"), ts.ScriptTarget.ES2022, true);
   const declared = new Map<string, ts.Node[]>();
-  const add = (name: string, node: ts.Node) =>
-    declared.set(name, [...(declared.get(name) ?? []), node]);
+  const add = (name: string, node: ts.Node) => declared.set(name, [...(declared.get(name) ?? []), node]);
   const exported = new Set<string>();
   for (const statement of file.statements) {
     if (ts.isVariableStatement(statement)) {
@@ -91,7 +83,10 @@ test("dts: dist/ has one declaration file and no declaration map", { skip }, () 
 test("dts: only exported names are declared", { skip }, () => {
   const { declared, exported } = parseDeclarations();
   assert.ok(exported.has("LuaEngine"));
-  assert.deepEqual([...declared.keys()].filter((name) => !exported.has(name)), []);
+  assert.deepEqual(
+    [...declared.keys()].filter((name) => !exported.has(name)),
+    [],
+  );
 });
 
 test("dts: ReplyValue and the classes have their doc comment", { skip }, () => {
@@ -132,7 +127,7 @@ test("dts: the declarations type-check and the constructors cannot be called", {
         load(shared).then((module) => module.create(options.host)),
       ];
     `),
-    []
+    [],
   );
   // 2673: "Constructor of class '...' is private ..."
   assert.deepEqual(
@@ -141,6 +136,6 @@ test("dts: the declarations type-check and the constructors cannot be called", {
       new LuaEngine();
       new LuaWasmModule();
     `),
-    [2673, 2673]
+    [2673, 2673],
   );
 });

@@ -85,7 +85,8 @@ test("cjson: the memory error can be caught, and cjson keeps working", TIMEOUT, 
 test("cjson: the buffer cjson keeps between calls is shrunk after the script", TIMEOUT, async () => {
   const engine = await standalone();
   // A successful 12 MB encode grows the kept buffer to 16 MB.
-  const encode = "local s = string.rep('a', 1000) local t = {} for i = 1, 12000 do t[i] = s end return #cjson.encode(t)";
+  const encode =
+    "local s = string.rep('a', 1000) local t = {} for i = 1, 12000 do t[i] = s end return #cjson.encode(t)";
   assert.equal(engine.eval(encode), 12036001);
   assertLargeAllocationSucceeds(engine);
   assertUsable(engine);
@@ -324,9 +325,13 @@ test("C stack: other deep nesting that fits Lua's limits keeps working", TIMEOUT
   assert.equal(engine.eval("return #cjson.decode(string.rep('[', 1000) .. string.rep(']', 1000))"), 1);
   assertErr(engine.eval("return cjson.decode(string.rep('[', 1001) .. string.rep(']', 1001))"), /too many nested/);
   // Plain Lua recursion does not nest C calls.
-  assert.equal(engine.eval("local function f(n) if n == 0 then return 0 end return 1 + f(n - 1) end return f(15000)"), 15000);
+  assert.equal(
+    engine.eval("local function f(n) if n == 0 then return 0 end return 1 + f(n - 1) end return f(15000)"),
+    15000,
+  );
   const nested: Record<string, string> = {
-    pcall: "local function f(n) if n == 0 then return 'bottom' end local ok, r = pcall(f, n - 1) return r end return f(190)",
+    pcall:
+      "local function f(n) if n == 0 then return 'bottom' end local ok, r = pcall(f, n - 1) return r end return f(190)",
     coroutine:
       "local function f(n) if n == 0 then return 'bottom' end local ok, r = coroutine.resume(coroutine.create(f), n - 1) return r end return f(190)",
     sort: "local function f(n) if n == 0 then return 'bottom' end local r table.sort({3, 1, 2}, function(a, b) r = r or f(n - 1) return a < b end) return r end return f(190)",

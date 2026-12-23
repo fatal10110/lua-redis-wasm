@@ -7,7 +7,7 @@ import { load } from "../src/index.ts";
 async function resolveWasmPath(): Promise<string> {
   const candidates = [
     path.resolve(process.cwd(), "dist/redis_lua.wasm"),
-    path.resolve(process.cwd(), "wasm/build/redis_lua.wasm")
+    path.resolve(process.cwd(), "wasm/build/redis_lua.wasm"),
   ];
   for (const candidate of candidates) {
     try {
@@ -71,19 +71,13 @@ test("eval + redis.call + binary safety + error paths", async () => {
 
   const key = Buffer.from([0x00, 0x01]);
   const arg = Buffer.from([0x02, 0x00, 0x03]);
-  const binResult = engine.evalWithArgs(
-    "return KEYS[1] .. ARGV[1]",
-    [key],
-    [arg]
-  );
+  const binResult = engine.evalWithArgs("return KEYS[1] .. ARGV[1]", [key], [arg]);
   assert.ok(Buffer.isBuffer(binResult));
   const expected = Buffer.from([0x00, 0x01, 0x02, 0x00, 0x03]);
   assert.ok(bufferEqual(binResult, expected));
 
   const echoBinary = Buffer.from([0x61, 0x00, 0x62]);
-  const echoResult = engine.eval(
-    "return redis.call('ECHO', string.char(97,0,98))"
-  );
+  const echoResult = engine.eval("return redis.call('ECHO', string.char(97,0,98))");
   assert.ok(Buffer.isBuffer(echoResult));
   assert.ok(bufferEqual(echoResult, echoBinary));
   assert.ok(lastCallArgs && lastCallArgs.length >= 2);
@@ -114,12 +108,6 @@ test("limits: maxArgBytes", async () => {
     log() {},
   });
 
-  const limitResult = limitedEngine.evalWithArgs(
-    "return 1",
-    [Buffer.from("a")],
-    [Buffer.from("b")]
-  );
-  assert.ok(
-    limitResult && typeof limitResult === "object" && "err" in limitResult
-  );
+  const limitResult = limitedEngine.evalWithArgs("return 1", [Buffer.from("a")], [Buffer.from("b")]);
+  assert.ok(limitResult && typeof limitResult === "object" && "err" in limitResult);
 });

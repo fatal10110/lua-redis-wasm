@@ -87,10 +87,7 @@ test("validate input: a defined compat key still overrides next to an undefined 
     profile: "redis-6.2",
     compat: { print: undefined, os: true },
   });
-  assert.deepEqual(engine.eval("return {type(print), type(os)}"), [
-    Buffer.from("function"),
-    Buffer.from("table"),
-  ]);
+  assert.deepEqual(engine.eval("return {type(print), type(os)}"), [Buffer.from("function"), Buffer.from("table")]);
   const off = await LuaEngine.createStandalone({ profile: "redis-6.2", compat: { print: false } });
   assert.deepEqual(off.eval("return type(rawget(_G, 'print'))"), Buffer.from("nil"));
 });

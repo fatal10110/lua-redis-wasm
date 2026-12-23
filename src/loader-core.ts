@@ -77,7 +77,7 @@ export type WasmExports = {
     scriptLen: number,
     argsPtr: number,
     argsLen: number,
-    keysCount: number
+    keysCount: number,
   ) => void;
 
   /**
@@ -161,7 +161,7 @@ export type EmscriptenModuleFactory = (options: {
   locateFile?: (path: string) => string;
   instantiateWasm?: (
     imports: WebAssembly.Imports,
-    successCallback: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void
+    successCallback: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void,
   ) => WebAssembly.Exports | object;
   [key: string]: unknown;
 }) => Promise<WasmExports>;
@@ -201,8 +201,7 @@ export type WasmBytes = ArrayBufferView | ArrayBuffer;
  * resolved location of the file plus how to read it.
  */
 export type WasmSource =
-  | WasmBytes
-  | { location: string; read: () => Promise<Uint8Array> };
+  WasmBytes | { location: string; read: () => Promise<Uint8Array> };
 
 /** Compiles `bytes`; a failure names the file and has the original error as `cause`. */
 async function compile(bytes: WasmBytes): Promise<WebAssembly.Module> {
@@ -217,9 +216,12 @@ async function compile(bytes: WasmBytes): Promise<WebAssembly.Module> {
 
 /** Caches `compiled` under `key` unless it fails. */
 function remember<K>(
-  cache: { set(key: K, value: Promise<WebAssembly.Module>): unknown; delete(key: K): unknown },
+  cache: {
+    set(key: K, value: Promise<WebAssembly.Module>): unknown;
+    delete(key: K): unknown;
+  },
   key: K,
-  compiled: Promise<WebAssembly.Module>
+  compiled: Promise<WebAssembly.Module>,
 ): Promise<WebAssembly.Module> {
   cache.set(key, compiled);
   compiled.catch(() => cache.delete(key));
@@ -231,7 +233,7 @@ function remember<K>(
  * ones from another realm (which `instanceof` / `ArrayBuffer.isView` miss).
  */
 function isLocation(
-  source: WasmSource
+  source: WasmSource,
 ): source is Extract<WasmSource, { location: string }> {
   return typeof (source as { read?: unknown }).read === "function";
 }
@@ -268,7 +270,7 @@ function newerAbiError(exports: WebAssembly.Exports): Error | undefined {
   return new Error(
     `redis_lua.wasm has ABI version ${version}, but this version of lua-redis-wasm ` +
       `supports ABI version ${SUPPORTED_ABI_VERSION} or older: upgrade lua-redis-wasm, ` +
-      `or use a redis_lua.wasm built from the same release`
+      `or use a redis_lua.wasm built from the same release`,
   );
 }
 
@@ -281,7 +283,7 @@ function newerAbiError(exports: WebAssembly.Exports): Error | undefined {
 export async function instantiate(
   moduleFactory: EmscriptenModuleFactory,
   wasmModule: WebAssembly.Module,
-  hostImports: Record<string, HostImport>
+  hostImports: Record<string, HostImport>,
 ): Promise<WasmExports> {
   // The Emscripten glue wraps `instantiateWasm` in a promise that only ever
   // resolves (via successCallback) — it has no failure path. If instantiation
@@ -319,13 +321,13 @@ export async function instantiate(
         .catch((err: unknown) => {
           const detail = err instanceof Error ? err.message : String(err);
           failInstantiation(
-            new Error(`Failed to instantiate redis_lua.wasm: ${detail}`, { cause: err })
+            new Error(`Failed to instantiate redis_lua.wasm: ${detail}`, { cause: err }),
           );
         });
 
       // Return empty object to signal async instantiation.
       return {};
-    }
+    },
   });
 
   return Promise.race([modulePromise, instantiationFailed]);

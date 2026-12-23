@@ -461,11 +461,7 @@ export type CompatOverrides = {
  * engine reports flags and enforces none, see `LuaEngine.scriptFlags`.
  */
 export type ScriptFlag =
-  | "no-writes"
-  | "allow-oom"
-  | "allow-stale"
-  | "no-cluster"
-  | "allow-cross-slot-keys";
+  "no-writes" | "allow-oom" | "allow-stale" | "no-cluster" | "allow-cross-slot-keys";
 
 /**
  * Options for loading the WASM module and configuring the engine: everything

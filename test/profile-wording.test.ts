@@ -288,7 +288,11 @@ test("profile wording: server.log shares the Valkey wording", async () => {
 test("profile wording (redis-6.2): the setresp error is a code-less string", async () => {
   const engine = await engineFor("redis-6.2");
   assert.equal(
-    text(engine.eval("return select(2, xpcall(function() redis.setresp(4) end, function(e) return type(e) .. ':' .. e end))")),
+    text(
+      engine.eval(
+        "return select(2, xpcall(function() redis.setresp(4) end, function(e) return type(e) .. ':' .. e end))",
+      ),
+    ),
     "string:RESP version must be 2 or 3.",
   );
 });

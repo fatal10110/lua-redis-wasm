@@ -8,14 +8,8 @@ function nodeSha1(data: Uint8Array): string {
 }
 
 test("sha1Hex matches node:crypto for known vectors", () => {
-  assert.strictEqual(
-    sha1Hex(new Uint8Array(0)),
-    "da39a3ee5e6b4b0d3255bfef95601890afd80709"
-  );
-  assert.strictEqual(
-    sha1Hex(new TextEncoder().encode("abc")),
-    "a9993e364706816aba3e25717850c26c9cd0d89d"
-  );
+  assert.strictEqual(sha1Hex(new Uint8Array(0)), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+  assert.strictEqual(sha1Hex(new TextEncoder().encode("abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
 });
 
 test("sha1Hex matches node:crypto across sizes incl. block boundaries", () => {

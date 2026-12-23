@@ -35,7 +35,7 @@ function hostReturning(reply: () => ReplyValue): RedisHost {
   return {
     redisCall: reply,
     redisPcall: reply,
-    log() {}
+    log() {},
   };
 }
 
@@ -79,7 +79,7 @@ test("reply guards: cyclic tables through map/set/nested arrays reply with a sta
     // {set=...} member refers back to the outer table
     "local t = {} t.set = {} t.set[t] = true return t",
     // cycle below a normal array element
-    "local t = {} t[1] = 'a' t[2] = {t} return t"
+    "local t = {} t[1] = 'a' t[2] = {t} return t",
   ];
   for (const script of scripts) {
     assertStackLimitError(engine.eval(script));
@@ -97,7 +97,9 @@ test("reply guards: nesting up to the depth cap still encodes", async () => {
   const map = engine.eval(`local v = 1 for i = 1, ${MAX_DEPTH} do v = {map = {k = v}} end return v`);
   assert.ok(map && typeof map === "object" && "map" in map);
   assertStackLimitError(engine.eval(`local v = 1 for i = 1, ${MAX_DEPTH + 1} do v = {map = {k = v}} end return v`));
-  assertStackLimitError(engine.eval(`local v = 1 for i = 1, ${MAX_DEPTH + 1} do v = {set = {[v] = true}} end return v`));
+  assertStackLimitError(
+    engine.eval(`local v = 1 for i = 1, ${MAX_DEPTH + 1} do v = {set = {[v] = true}} end return v`),
+  );
 });
 
 test("reply guards: wide and moderately nested replies are unaffected", async () => {
@@ -106,7 +108,10 @@ test("reply guards: wide and moderately nested replies are unaffected", async ()
   assert.equal(wide.length, 10000);
   assert.deepEqual(wide[9999], [10000, [10000]]);
   // A table referenced twice (not a cycle) is encoded twice.
-  assert.deepEqual(engine.eval("local s = {1, 2} return {s, s}"), [[1, 2], [1, 2]]);
+  assert.deepEqual(engine.eval("local s = {1, 2} return {s, s}"), [
+    [1, 2],
+    [1, 2],
+  ]);
 });
 
 test("reply guards: stack limit error still applies with evalWithArgs", async () => {
@@ -115,7 +120,7 @@ test("reply guards: stack limit error still applies with evalWithArgs", async ()
   assertStackLimitError(result);
   assert.deepEqual(engine.evalWithArgs("return {KEYS[1], ARGV[1]}", [Buffer.from("k")], [Buffer.from("a")]), [
     Buffer.from("k"),
-    Buffer.from("a")
+    Buffer.from("a"),
   ]);
 });
 
@@ -132,7 +137,7 @@ test("reply guards: deeply nested host reply raises a script error from redis.ca
   // Catchable from Lua, and the engine keeps working afterwards.
   assert.deepEqual(engine.eval("local ok, err = pcall(redis.call, 'DEEP') return {tostring(ok), err}"), [
     Buffer.from("false"),
-    Buffer.from("ERR reached lua stack limit")
+    Buffer.from("ERR reached lua stack limit"),
   ]);
   assert.equal(engine.eval("return 42"), 42);
 });
@@ -140,8 +145,10 @@ test("reply guards: deeply nested host reply raises a script error from redis.ca
 test("reply guards: host reply nested up to the depth cap decodes", async () => {
   const engine = await createEngine(hostReturning(() => nestedArray(MAX_DEPTH)));
   assert.deepEqual(
-    engine.eval("local v = redis.call('DEEP') local d = 0 while type(v) == 'table' do d = d + 1 v = v[1] end return {d, v}"),
-    [MAX_DEPTH, 1]
+    engine.eval(
+      "local v = redis.call('DEEP') local d = 0 while type(v) == 'table' do d = d + 1 v = v[1] end return {d, v}",
+    ),
+    [MAX_DEPTH, 1],
   );
 });
 

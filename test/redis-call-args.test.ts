@@ -99,18 +99,22 @@ for (const [name, profile, compat, message] of NO_ARGS) {
       strings(engine.eval("local e = redis.pcall() return {type(e), e.err, tostring(e.ignore_error_stats_update)}")),
       ["table", at("@user_script: 1"), "nil"],
     );
+    assert.deepEqual(strings(engine.eval("local ok, e = pcall(redis.call) return {tostring(ok), type(e), e}")), [
+      "false",
+      "string",
+      at("=[C]: -1"),
+    ]);
     assert.deepEqual(
-      strings(engine.eval("local ok, e = pcall(redis.call) return {tostring(ok), type(e), e}")),
-      ["false", "string", at("=[C]: -1")],
-    );
-    assert.deepEqual(
-      strings(engine.eval("\nlocal ok, e = pcall(function() return redis.call() end) return {tostring(ok), type(e), e}")),
+      strings(
+        engine.eval("\nlocal ok, e = pcall(function() return redis.call() end) return {tostring(ok), type(e), e}"),
+      ),
       ["false", "string", at("@user_script: 2")],
     );
-    assert.deepEqual(
-      strings(engine.eval("local ok, e = pcall(redis.pcall) return {tostring(ok), type(e), e.err}")),
-      ["true", "table", at("=[C]: -1")],
-    );
+    assert.deepEqual(strings(engine.eval("local ok, e = pcall(redis.pcall) return {tostring(ok), type(e), e.err}")), [
+      "true",
+      "table",
+      at("=[C]: -1"),
+    ]);
 
     assert.equal(host.calls, 0);
     // The script goes on after a redis.pcall().

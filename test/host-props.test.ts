@@ -50,10 +50,7 @@ function withF(call: RedisPropHandler, profile?: CompatProfile): Promise<LuaEngi
 
 /** `{ err, code, line }` of an error reply, as text. */
 function errorOf(value: ReplyValue): { err: string; code?: string; line?: number } {
-  assert.ok(
-    value && typeof value === "object" && "err" in value,
-    `expected an error reply, got ${String(value)}`,
-  );
+  assert.ok(value && typeof value === "object" && "err" in value, `expected an error reply, got ${String(value)}`);
   const { err, code, meta } = value as ErrReply;
   return { err: err.toString("utf8"), code: code?.toString("utf8"), line: meta?.line };
 }
@@ -113,7 +110,10 @@ test("host props: arguments larger than the initial buffer arrive whole", async 
   engine.eval("redis.f(string.rep('x', 100000), unpack({1, 2, 3}))");
   assert.deepEqual(seen, [Buffer.alloc(100000, "x"), 1, 2, 3]);
   engine.eval("local t = {} for i = 1, 5000 do t[i] = i end redis.f(unpack(t))");
-  assert.deepEqual(seen, Array.from({ length: 5000 }, (_, i) => i + 1));
+  assert.deepEqual(
+    seen,
+    Array.from({ length: 5000 }, (_, i) => i + 1),
+  );
 });
 
 test("host props: the result is converted like a redis.call reply", async () => {
@@ -151,10 +151,13 @@ test("host props: each member calls its own function, bound to its prop", async 
     stub: { returns: 5 },
     second: { call: () => Buffer.from("second") },
   });
-  assert.deepEqual(
-    engine.eval("return {redis.first(), redis.first(), redis.stub(), redis.second(), redis.VERSION}"),
-    [1, 2, 5, Buffer.from("second"), Buffer.from("7.4.0")],
-  );
+  assert.deepEqual(engine.eval("return {redis.first(), redis.first(), redis.stub(), redis.second(), redis.VERSION}"), [
+    1,
+    2,
+    5,
+    Buffer.from("second"),
+    Buffer.from("7.4.0"),
+  ]);
   assert.equal(engine.eval("return server.first == redis.first and 1"), 1);
   engine.reset();
   assert.deepEqual(engine.eval("return {redis.first(), redis.second()}"), [3, Buffer.from("second")]);
@@ -212,8 +215,7 @@ const ARITY: Record<string, string> = {
   "valkey-9.0": "server.set_repl() requires one argument.",
   undefined: "server.set_repl() requires one argument.",
 };
-const BAD_FLAGS =
-  "Invalid replication flags. Use REPL_AOF, REPL_REPLICA, REPL_ALL or REPL_NONE.";
+const BAD_FLAGS = "Invalid replication flags. Use REPL_AOF, REPL_REPLICA, REPL_ALL or REPL_NONE.";
 
 for (const profile of PROFILES) {
   const name = profile ?? "no profile";
@@ -268,10 +270,7 @@ for (const profile of PROFILES) {
     );
 
     assert.equal(engine.eval("return redis.replicate_commands()"), 1);
-    assert.equal(
-      engine.eval("redis.call('set', 'k', 'v') return redis.replicate_commands()"),
-      tableErrors ? 1 : null,
-    );
+    assert.equal(engine.eval("redis.call('set', 'k', 'v') return redis.replicate_commands()"), tableErrors ? 1 : null);
   });
 
   test(`host props: how an error is raised (${name})`, async () => {
@@ -313,10 +312,7 @@ for (const profile of PROFILES) {
 test("host props: an error message is binary-safe", async () => {
   const message = Buffer.from([0x61, 0, 0xff, 0x62]);
   const engine = await withF(() => ({ err: message }));
-  assert.deepEqual(
-    engine.eval("local _, e = pcall(redis.f) return e"),
-    Buffer.concat([Buffer.from("ERR "), message]),
-  );
+  assert.deepEqual(engine.eval("local _, e = pcall(redis.f) return e"), Buffer.concat([Buffer.from("ERR "), message]));
 });
 
 for (const profile of PROFILES) {
@@ -330,10 +326,7 @@ for (const profile of PROFILES) {
     });
     for (const call of ["redis.f()", "redis.pcall('x')"]) {
       reply = [1, inner, 3];
-      assert.deepEqual(
-        engine.eval(`local t = ${call} return {#t, t[1], t[2].err, t[3]}`),
-        [3, 1, inner.err, 3],
-      );
+      assert.deepEqual(engine.eval(`local t = ${call} return {#t, t[1], t[2].err, t[3]}`), [3, 1, inner.err, 3]);
       reply = { map: [[Buffer.from("k"), inner]] };
       assert.deepEqual(engine.eval(`return ${call}.map.k.err`), inner.err);
     }
@@ -353,18 +346,14 @@ test("host props: a malformed reply is a script error and the engine goes on", a
   cyclic.push(cyclic);
   const hostile = {
     get ok(): Buffer {
-      throw { toString: () => { throw new Error("again"); } };
+      throw {
+        toString: () => {
+          throw new Error("again");
+        },
+      };
     },
   };
-  const replies: unknown[] = [
-    { map: "x" },
-    {},
-    Symbol("x"),
-    Promise.resolve(1),
-    deep,
-    cyclic,
-    hostile,
-  ];
+  const replies: unknown[] = [{ map: "x" }, {}, Symbol("x"), Promise.resolve(1), deep, cyclic, hostile];
   let reply: unknown;
   const engine = await withF(() => reply as ReplyValue);
   for (reply of replies) {

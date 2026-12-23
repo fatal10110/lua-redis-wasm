@@ -9,7 +9,7 @@ import {
   decodeReply,
   encodeArgArray,
   encodeRedisProps,
-  decodePropArgs
+  decodePropArgs,
 } from "../src/codec.js";
 import type { RedisPropHandler, ReplyValue } from "../src/types.js";
 
@@ -44,24 +44,17 @@ test("ensureBuffer: accepts string with unicode", () => {
 });
 
 test("ensureBuffer: throws on number", () => {
-  assert.throws(
-    () => ensureBuffer(123, "test"),
-    { message: "test must be a Buffer, Uint8Array, or string" }
-  );
+  assert.throws(() => ensureBuffer(123, "test"), { message: "test must be a Buffer, Uint8Array, or string" });
 });
 
 test("ensureBuffer: throws on object", () => {
-  assert.throws(
-    () => ensureBuffer({ foo: "bar" }, "test"),
-    { message: "test must be a Buffer, Uint8Array, or string" }
-  );
+  assert.throws(() => ensureBuffer({ foo: "bar" }, "test"), {
+    message: "test must be a Buffer, Uint8Array, or string",
+  });
 });
 
 test("ensureBuffer: throws on null", () => {
-  assert.throws(
-    () => ensureBuffer(null, "test"),
-    { message: "test must be a Buffer, Uint8Array, or string" }
-  );
+  assert.throws(() => ensureBuffer(null, "test"), { message: "test must be a Buffer, Uint8Array, or string" });
 });
 
 // -----------------------------------------------------------------------------
@@ -170,19 +163,16 @@ test("encodeReplyValue: array with integers", () => {
 });
 
 test("encodeReplyValue: nested array", () => {
-  const encoded = encodeReplyValue([[1, 2], [3, 4]]);
+  const encoded = encodeReplyValue([
+    [1, 2],
+    [3, 4],
+  ]);
   assert.equal(encoded[0], 0x03); // REPLY_ARRAY
   assert.equal(encoded.readUInt32LE(1), 2); // outer count
 });
 
 test("encodeReplyValue: mixed array", () => {
-  const value = [
-    1,
-    Buffer.from("hello"),
-    null,
-    { ok: Buffer.from("OK") },
-    [1, 2]
-  ];
+  const value = [1, Buffer.from("hello"), null, { ok: Buffer.from("OK") }, [1, 2]];
   const encoded = encodeReplyValue(value);
   assert.equal(encoded[0], 0x03); // REPLY_ARRAY
   assert.equal(encoded.readUInt32LE(1), 5); // count
@@ -195,7 +185,12 @@ test("encodeReplyValue/decodeReply: RESP3 values roundtrip", () => {
     { double: 3.5 },
     { big_number: Buffer.from("123456789012345678901234567890") },
     { verbatim_string: { format: Buffer.from("txt"), string: Buffer.from("hello") } },
-    { map: [[Buffer.from("a"), 1], [Buffer.from("b"), Buffer.from("two")]] },
+    {
+      map: [
+        [Buffer.from("a"), 1],
+        [Buffer.from("b"), Buffer.from("two")],
+      ],
+    },
     { set: [Buffer.from("a"), Buffer.from("b")] },
   ];
 
@@ -393,14 +388,7 @@ test("decodeReply: throws on unknown type", () => {
 });
 
 test("decodeReply: roundtrip - complex value", () => {
-  const original = [
-    1,
-    Buffer.from("test"),
-    null,
-    { ok: Buffer.from("OK") },
-    { err: Buffer.from("ERR") },
-    [10, 20, 30]
-  ];
+  const original = [1, Buffer.from("test"), null, { ok: Buffer.from("OK") }, { err: Buffer.from("ERR") }, [10, 20, 30]];
   const encoded = encodeReplyValue(original);
   const { value } = decodeReply(encoded);
 
@@ -433,10 +421,7 @@ test("encodeArgArray: single Buffer", () => {
 });
 
 test("encodeArgArray: multiple Buffers", () => {
-  const encoded = encodeArgArray([
-    Buffer.from("GET"),
-    Buffer.from("key:1"),
-  ]);
+  const encoded = encodeArgArray([Buffer.from("GET"), Buffer.from("key:1")]);
   assert.equal(encoded.readUInt32LE(0), 2); // count
 });
 
@@ -525,10 +510,7 @@ test("encodeRedisProps: throws when an entry has neither value nor returns", () 
 });
 
 test("encodeRedisProps: throws when an entry has both value and returns", () => {
-  assert.throws(
-    () => encodeRedisProps({ X: { value: 1, returns: 2 } as never }),
-    TypeError,
-  );
+  assert.throws(() => encodeRedisProps({ X: { value: 1, returns: 2 } as never }), TypeError);
 });
 
 test("encodeRedisProps: encodes a host function as its id and collects it, bound to its prop", () => {
@@ -549,15 +531,15 @@ test("encodeRedisProps: encodes a host function as its id and collects it, bound
     ],
   );
   const ctx = { source: Buffer.alloc(0), line: 0 };
-  assert.deepEqual(functions.map((fn) => fn([], ctx)), [1, 7]);
+  assert.deepEqual(
+    functions.map((fn) => fn([], ctx)),
+    [1, 7],
+  );
 });
 
 test("encodeRedisProps: throws when call is not a function or not alone", () => {
   assert.throws(() => encodeRedisProps({ X: { call: 1 } as never }), TypeError);
-  assert.throws(
-    () => encodeRedisProps({ X: { call: () => 1, returns: 2 } as never }),
-    TypeError,
-  );
+  assert.throws(() => encodeRedisProps({ X: { call: () => 1, returns: 2 } as never }), TypeError);
 });
 
 test("decodePropArgs: decodes each value type", () => {
@@ -573,13 +555,7 @@ test("decodePropArgs: decodes each value type", () => {
     Buffer.from([5, 5, 0, 0, 0]),
     Buffer.from("table"),
   ]);
-  assert.deepEqual(decodePropArgs(encoded), [
-    null,
-    true,
-    1.5,
-    Buffer.from([0x00, 0xff]),
-    { type: "table" },
-  ]);
+  assert.deepEqual(decodePropArgs(encoded), [null, true, 1.5, Buffer.from([0x00, 0xff]), { type: "table" }]);
 });
 
 test("decodePropArgs: throws on truncated input and on an unknown type", () => {

@@ -18,7 +18,7 @@ import { readPtrLen } from "../src/helpers.js";
 async function resolveWasmPath(): Promise<string> {
   const candidates = [
     path.resolve(process.cwd(), "dist/redis_lua.wasm"),
-    path.resolve(process.cwd(), "wasm/build/redis_lua.wasm")
+    path.resolve(process.cwd(), "wasm/build/redis_lua.wasm"),
   ];
   for (const candidate of candidates) {
     try {
@@ -59,7 +59,7 @@ function createTestHost(overrides: Partial<RedisHost> = {}): RedisHost {
       }
     },
     log() {},
-    ...overrides
+    ...overrides,
   };
 }
 
@@ -134,7 +134,7 @@ test("redis.call: null nested in array reply becomes false", async () => {
   await resolveWasmPath();
   const module = await load();
   const engine = module.create(
-    createTestHost({ redisCall: () => [Buffer.from("a"), null], redisPcall: () => [Buffer.from("a"), null] })
+    createTestHost({ redisCall: () => [Buffer.from("a"), null], redisPcall: () => [Buffer.from("a"), null] }),
   );
   assert.equal(text(engine.eval("local r = redis.call('MGET','a','b'); return type(r[2])")), "boolean");
 });
@@ -142,24 +142,24 @@ test("redis.call: null nested in array reply becomes false", async () => {
 test("redis.call: null reply becomes nil after redis.setresp(3)", async () => {
   await resolveWasmPath();
   const module = await load();
-  const engine = module.create(createTestHost({
-    redisCall: (args) => args[0].toString() === "HMGET"
-      ? [Buffer.from("v"), null, Buffer.from("v")]
-      : null,
-  }));
+  const engine = module.create(
+    createTestHost({
+      redisCall: (args) => (args[0].toString() === "HMGET" ? [Buffer.from("v"), null, Buffer.from("v")] : null),
+    }),
+  );
 
   // RESP2: null -> false, returned as null; false inside an array -> null.
   assert.equal(engine.eval("return redis.call('GET','missing')"), null);
   assert.deepEqual(engine.eval("return redis.call('HMGET','h','f','nope','f')"), [
-    Buffer.from("v"), null, Buffer.from("v"),
+    Buffer.from("v"),
+    null,
+    Buffer.from("v"),
   ]);
 
   // RESP3: null -> nil, so the array reply truncates at the first nil like real Redis.
   assert.equal((engine.eval("redis.setresp(3); return type(redis.call('GET','missing'))") as Buffer).toString(), "nil");
   assert.equal(engine.eval("redis.setresp(3); return redis.call('GET','missing')"), null);
-  assert.deepEqual(engine.eval("redis.setresp(3); return redis.call('HMGET','h','f','nope','f')"), [
-    Buffer.from("v"),
-  ]);
+  assert.deepEqual(engine.eval("redis.setresp(3); return redis.call('HMGET','h','f','nope','f')"), [Buffer.from("v")]);
   // Length and unpack see the nil hole the way real Redis does.
   assert.equal(engine.eval("redis.setresp(3); return #redis.call('HMGET','h','f','nope','f')"), 1);
   assert.equal(engine.eval("redis.setresp(3); return select('#', unpack(redis.call('HMGET','h','f','nope','f')))"), 1);
@@ -170,19 +170,24 @@ test("redis.pcall: null reply becomes nil after redis.setresp(3)", async () => {
   const module = await load();
   const engine = module.create(createTestHost({ redisPcall: () => null }));
   assert.equal((engine.eval("return type(redis.pcall('GET','missing'))") as Buffer).toString(), "boolean");
-  assert.equal((engine.eval("redis.setresp(3); return type(redis.pcall('GET','missing'))") as Buffer).toString(), "nil");
+  assert.equal(
+    (engine.eval("redis.setresp(3); return type(redis.pcall('GET','missing'))") as Buffer).toString(),
+    "nil",
+  );
 });
 
 test("redis.call: RESP3 null set member / map key raises a script error", async () => {
   await resolveWasmPath();
   const module = await load();
-  const engine = module.create(createTestHost({
-    redisCall: (args) => args[0].toString() === "SET3"
-      ? { set: [null] }
-      : { map: [[null, Buffer.from("v")]] },
-  }));
+  const engine = module.create(
+    createTestHost({
+      redisCall: (args) => (args[0].toString() === "SET3" ? { set: [null] } : { map: [[null, Buffer.from("v")]] }),
+    }),
+  );
   for (const cmd of ["SET3", "MAP3"]) {
-    const result = engine.eval(`redis.setresp(3); local ok, err = pcall(redis.call, '${cmd}'); return {tostring(ok), tostring(err)}`) as Buffer[];
+    const result = engine.eval(
+      `redis.setresp(3); local ok, err = pcall(redis.call, '${cmd}'); return {tostring(ok), tostring(err)}`,
+    ) as Buffer[];
     assert.equal(result[0].toString(), "false");
     assert.match(result[1].toString(), /table index is nil/);
   }
@@ -221,7 +226,10 @@ test("eval: returns nested tables", async () => {
   const engine = module.create(createTestHost());
   const result = engine.eval("return {{1, 2}, {3, 4}}");
   assert.ok(Array.isArray(result));
-  assert.deepEqual(result, [[1, 2], [3, 4]]);
+  assert.deepEqual(result, [
+    [1, 2],
+    [3, 4],
+  ]);
 });
 
 test("eval: returns mixed array", async () => {
@@ -302,7 +310,10 @@ redis.nonexistent()  -- line 4
   const r = result as { err: Buffer; meta?: { line: number } };
 
   // Raw err references line 4; meta carries it for the host to decorate.
-  assert.ok(r.err.toString("utf8").startsWith("user_script:4:"), `Error should start with 'user_script:4:', got: ${r.err}`);
+  assert.ok(
+    r.err.toString("utf8").startsWith("user_script:4:"),
+    `Error should start with 'user_script:4:', got: ${r.err}`,
+  );
   assert.equal(r.meta?.line, 4);
 });
 
@@ -354,11 +365,7 @@ test("eval: writing a global is blocked by the native readonly flag", async () =
       meta?: { kind?: string; line: number; sha: string };
     };
     assert.ok(result && typeof result === "object" && "err" in result, `not blocked: ${script}`);
-    assert.match(
-      result.err.toString("utf8"),
-      /Attempt to modify a readonly table/,
-      `${script} -> ${result.err}`,
-    );
+    assert.match(result.err.toString("utf8"), /Attempt to modify a readonly table/, `${script} -> ${result.err}`);
     assert.equal(result.meta?.kind, undefined, `${script} should have no kind`);
     assert.equal(result.code?.toString("utf8"), "ERR");
   }
@@ -550,11 +557,7 @@ test("redis.error_reply: wrong number or type of arguments returns an error tabl
 
   for (const args of ["", "1", "nil", "{}", "'a', 'b'"]) {
     const got = engine.eval(`return redis.error_reply(${args}).err`) as Buffer;
-    assert.equal(
-      got.toString("utf8"),
-      "ERR wrong number or type of arguments",
-      `redis.error_reply(${args})`,
-    );
+    assert.equal(got.toString("utf8"), "ERR wrong number or type of arguments", `redis.error_reply(${args})`);
   }
 });
 
@@ -631,10 +634,13 @@ test("redis.setresp: enables RESP3 return conversions for the current script", a
       Buffer.isBuffer(value) ? value.toString("utf8") : value,
     ])
     .sort(([a], [b]) => String(a).localeCompare(String(b)));
-  assert.deepEqual(map, [["a", 1], ["b", "two"]]);
+  assert.deepEqual(map, [
+    ["a", 1],
+    ["b", "two"],
+  ]);
 
   const set = (result[6] as { set: ReplyValue[] }).set
-    .map((value) => Buffer.isBuffer(value) ? value.toString("utf8") : value)
+    .map((value) => (Buffer.isBuffer(value) ? value.toString("utf8") : value))
     .sort();
   assert.deepEqual(set, ["a", "b"]);
 
@@ -677,10 +683,7 @@ test("typed reply tables: exact types, raw lookups, big_number CRLF mapping", as
   assert.deepEqual(engine.eval("return {double='1.5'}"), []);
   assert.deepEqual(engine.eval("return {big_number=1}"), []);
   // Redis uses lua_rawget: __index is not consulted.
-  assert.deepEqual(
-    engine.eval("return setmetatable({1,2}, {__index=function() return 7 end})"),
-    [1, 2],
-  );
+  assert.deepEqual(engine.eval("return setmetatable({1,2}, {__index=function() return 7 end})"), [1, 2]);
   // Redis maps \r\n to spaces so the value cannot break RESP framing.
   assert.deepEqual(engine.eval("return {big_number='12\\r\\n34'}"), {
     big_number: Buffer.from("12  34"),
@@ -762,9 +765,11 @@ test("redis.setresp: notifies the host of the new protocol version", async () =>
   await resolveWasmPath();
   const module = await load();
   const seen: number[] = [];
-  const engine = module.create(createTestHost({
-    onSetResp: (version) => seen.push(version),
-  }));
+  const engine = module.create(
+    createTestHost({
+      onSetResp: (version) => seen.push(version),
+    }),
+  );
 
   engine.eval("redis.setresp(3); redis.setresp(2)");
   assert.deepEqual(seen, [3, 2]);
@@ -782,17 +787,16 @@ test("redis.setresp: missing onSetResp host hook is a no-op", async () => {
 test("redis.setresp: decodes RESP3 host replies for redis.call", async () => {
   await resolveWasmPath();
   const module = await load();
-  const engine = module.create(createTestHost({
-    redisCall: () => ({
-      map: [[
-        Buffer.from("score"),
-        { double: 2.5 },
-      ], [
-        Buffer.from("tags"),
-        { set: [Buffer.from("hot")] },
-      ]],
+  const engine = module.create(
+    createTestHost({
+      redisCall: () => ({
+        map: [
+          [Buffer.from("score"), { double: 2.5 }],
+          [Buffer.from("tags"), { set: [Buffer.from("hot")] }],
+        ],
+      }),
     }),
-  }));
+  );
 
   assert.deepEqual(engine.eval("redis.setresp(3); local r=redis.call('X'); return {double=r.map.score.double}"), {
     double: 2.5,
@@ -866,11 +870,7 @@ test("evalWithArgs: KEYS injection", async () => {
   await resolveWasmPath();
   const module = await load();
   const engine = module.create(createTestHost());
-  const result = engine.evalWithArgs(
-    "return KEYS[1]",
-    [Buffer.from("mykey")],
-    []
-  );
+  const result = engine.evalWithArgs("return KEYS[1]", [Buffer.from("mykey")], []);
   assert.ok(Buffer.isBuffer(result));
   assert.equal((result as Buffer).toString(), "mykey");
 });
@@ -890,11 +890,7 @@ test("evalWithArgs: ARGV injection", async () => {
   await resolveWasmPath();
   const module = await load();
   const engine = module.create(createTestHost());
-  const result = engine.evalWithArgs(
-    "return ARGV[1]",
-    [],
-    [Buffer.from("myarg")]
-  );
+  const result = engine.evalWithArgs("return ARGV[1]", [], [Buffer.from("myarg")]);
   assert.ok(Buffer.isBuffer(result));
   assert.equal((result as Buffer).toString(), "myarg");
 });
@@ -906,7 +902,7 @@ test("evalWithArgs: multiple KEYS and ARGV", async () => {
   const result = engine.evalWithArgs(
     "return {KEYS[1], KEYS[2], ARGV[1], ARGV[2]}",
     [Buffer.from("k1"), Buffer.from("k2")],
-    [Buffer.from("a1"), Buffer.from("a2")]
+    [Buffer.from("a1"), Buffer.from("a2")],
   ) as ReplyValue[];
 
   assert.ok(Array.isArray(result));
@@ -923,11 +919,7 @@ test("evalWithArgs: binary-safe KEYS/ARGV with null bytes", async () => {
   const key = Buffer.from([0x00, 0x01, 0x02]);
   const arg = Buffer.from([0x03, 0x00, 0x04]);
 
-  const result = engine.evalWithArgs(
-    "return KEYS[1] .. ARGV[1]",
-    [key],
-    [arg]
-  );
+  const result = engine.evalWithArgs("return KEYS[1] .. ARGV[1]", [key], [arg]);
 
   assert.ok(Buffer.isBuffer(result));
   assert.deepEqual([...(result as Buffer)], [0x00, 0x01, 0x02, 0x03, 0x00, 0x04]);
@@ -954,11 +946,7 @@ test("evalWithArgs: KEYS length", async () => {
   await resolveWasmPath();
   const module = await load();
   const engine = module.create(createTestHost());
-  const result = engine.evalWithArgs(
-    "return #KEYS",
-    [Buffer.from("a"), Buffer.from("b"), Buffer.from("c")],
-    []
-  );
+  const result = engine.evalWithArgs("return #KEYS", [Buffer.from("a"), Buffer.from("b"), Buffer.from("c")], []);
   assert.equal(result, 3);
 });
 
@@ -966,11 +954,7 @@ test("evalWithArgs: ARGV length", async () => {
   await resolveWasmPath();
   const module = await load();
   const engine = module.create(createTestHost());
-  const result = engine.evalWithArgs(
-    "return #ARGV",
-    [],
-    [Buffer.from("x"), Buffer.from("y")]
-  );
+  const result = engine.evalWithArgs("return #ARGV", [], [Buffer.from("x"), Buffer.from("y")]);
   assert.equal(result, 2);
 });
 
@@ -1054,7 +1038,7 @@ test("redis.call: receives arguments as Buffers", async () => {
     redisCall(args) {
       receivedArgs = args;
       return { ok: Buffer.from("OK") };
-    }
+    },
   });
   const module = await load();
   const engine = module.create(host);
@@ -1101,7 +1085,7 @@ test("redis.log: calls host log handler", async () => {
     log(level, message) {
       loggedLevel = level;
       loggedMessage = message;
-    }
+    },
   });
 
   const module = await load();
@@ -1294,7 +1278,7 @@ test("limits: maxArgBytes enforced on evalWithArgs", async () => {
   const result = engine.evalWithArgs(
     "return 1",
     [Buffer.from("this-is-a-long-key")],
-    [Buffer.from("this-is-a-long-arg")]
+    [Buffer.from("this-is-a-long-arg")],
   );
 
   assert.ok(result && typeof result === "object" && "err" in result);
@@ -1306,11 +1290,7 @@ test("limits: small args pass validation", async () => {
   const module = await load({ limits: { maxArgBytes: 1000 } });
   const engine = module.create(createTestHost());
 
-  const result = engine.evalWithArgs(
-    "return KEYS[1]",
-    [Buffer.from("k")],
-    []
-  );
+  const result = engine.evalWithArgs("return KEYS[1]", [Buffer.from("k")], []);
 
   assert.ok(Buffer.isBuffer(result));
 });
@@ -1320,7 +1300,7 @@ test("getLimits: returns configured limits", async () => {
   const limits = {
     maxFuel: 1000000,
     maxReplyBytes: 2000000,
-    maxArgBytes: 500000
+    maxArgBytes: 500000,
   };
 
   const module = await load({ limits });
@@ -1397,11 +1377,7 @@ test("standalone: evalWithArgs works", async () => {
   await resolveWasmPath();
   const module = await load();
   const engine = module.createStandalone();
-  const result = engine.evalWithArgs(
-    "return KEYS[1] .. ARGV[1]",
-    [Buffer.from("key")],
-    [Buffer.from("arg")]
-  );
+  const result = engine.evalWithArgs("return KEYS[1] .. ARGV[1]", [Buffer.from("key")], [Buffer.from("arg")]);
   assert.ok(Buffer.isBuffer(result));
   assert.equal((result as Buffer).toString(), "keyarg");
 });
@@ -1594,10 +1570,7 @@ test("redis.call command error passes through with code and line/sha metadata", 
   assert.ok(result && typeof result === "object" && "err" in result);
   // Command errors already carry their message + code; the engine passes them
   // through undecorated (no kind), attaching only line/sha for the host.
-  assert.equal(
-    result.err.toString("utf8"),
-    "Operation against a key holding the wrong kind of value",
-  );
+  assert.equal(result.err.toString("utf8"), "Operation against a key holding the wrong kind of value");
   assert.equal(result.code?.toString("utf8"), "WRONGTYPE");
   assert.equal(result.meta?.line, 1);
   assert.match(result.meta?.sha ?? "", /^[a-f0-9]{40}$/);
@@ -1620,10 +1593,7 @@ test("redis.pcall error value returned by the script is not decorated", async ()
 
   const result = engine.eval("return redis.pcall('GET', 'k')") as { err: Buffer; code?: Buffer };
   assert.ok(result && typeof result === "object" && "err" in result);
-  assert.equal(
-    result.err.toString("utf8"),
-    "Operation against a key holding the wrong kind of value",
-  );
+  assert.equal(result.err.toString("utf8"), "Operation against a key holding the wrong kind of value");
   assert.equal(result.code?.toString("utf8"), "WRONGTYPE");
 });
 
@@ -1808,8 +1778,8 @@ test("redis.call/pcall: handler receives the caller's source and line", async ()
       "end)",
       "pcall(redis.pcall, 'd')",
       "loadstring(\"return redis.pcall('e')\")()",
-      "loadstring(\"return redis.pcall('\\255')\")()"
-    ].join("\n")
+      "loadstring(\"return redis.pcall('\\255')\")()",
+    ].join("\n"),
   );
   // Stack level 1 as-is, like Redis 6.2's luaPushError: no C-frame skipping.
   assert.deepEqual(calls, [
@@ -1818,7 +1788,7 @@ test("redis.call/pcall: handler receives the caller's source and line", async ()
     ["call c", "@user_script", 8],
     ["pcall d", "=[C]", -1],
     ["pcall e", "return redis.pcall('e')", 1],
-    ["pcall \ufffd", "return redis.pcall('\u00ff')", 1] // source is raw chunk text
+    ["pcall \ufffd", "return redis.pcall('\u00ff')", 1], // source is raw chunk text
   ]);
 });
 
@@ -1835,8 +1805,8 @@ test("redis.call: ctx.source read after the handler returned throws", async () =
       redisPcall: (_args, ctx) => {
         early = ctx?.source; // materialized inside the handler: stays readable
         return null;
-      }
-    })
+      },
+    }),
   );
   engine.eval("redis.call('a') redis.pcall('b')");
   assert.throws(() => kept?.source, /after the redis.call handler returned/);

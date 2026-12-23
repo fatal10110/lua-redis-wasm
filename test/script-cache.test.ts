@@ -178,7 +178,10 @@ for (const [what, run, expected] of HEAP_CASES) {
     assert.deepEqual(run(engine), expected);
     // The dropped scripts still run.
     fillCache(engine);
-    assert.deepEqual(engine.eval(`return '${"0".padStart(16 * 1024, "x")}'`), Buffer.from("0".padStart(16 * 1024, "x")));
+    assert.deepEqual(
+      engine.eval(`return '${"0".padStart(16 * 1024, "x")}'`),
+      Buffer.from("0".padStart(16 * 1024, "x")),
+    );
   });
 }
 

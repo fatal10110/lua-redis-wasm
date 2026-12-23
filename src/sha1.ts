@@ -74,9 +74,7 @@ export function sha1Hex(bytes: Uint8Array): string {
     h4 = (h4 + e) >>> 0;
   }
 
-  return (
-    hex8(h0) + hex8(h1) + hex8(h2) + hex8(h3) + hex8(h4)
-  );
+  return hex8(h0) + hex8(h1) + hex8(h2) + hex8(h3) + hex8(h4);
 }
 
 function hex8(n: number): string {

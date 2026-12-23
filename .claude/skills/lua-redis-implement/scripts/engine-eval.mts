@@ -15,7 +15,14 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const PROFILES = [
-  undefined, "redis-6.2", "redis-7.0", "redis-7.2", "redis-7.4", "redis-8.0", "valkey-8.0", "valkey-9.0",
+  undefined,
+  "redis-6.2",
+  "redis-7.0",
+  "redis-7.2",
+  "redis-7.4",
+  "redis-8.0",
+  "valkey-8.0",
+  "valkey-9.0",
 ];
 
 const args = process.argv.slice(2);
@@ -37,7 +44,8 @@ const { LuaEngine } = loaded.LuaEngine ? loaded : loaded.default;
 function show(value: unknown): unknown {
   if (Buffer.isBuffer(value)) return value.toString("latin1");
   if (typeof value === "bigint") return `${value}n`;
-  if (value instanceof Map) return { map: [...value].map(([k, v]) => [show(k), show(v)]) };
+  if (value instanceof Map)
+    return { map: [...value].map(([k, v]) => [show(k), show(v)]) };
   if (value instanceof Set) return { set: [...value].map(show) };
   if (Array.isArray(value)) return value.map(show);
   if (value && typeof value === "object") {

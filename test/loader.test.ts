@@ -9,7 +9,7 @@ import { SUPPORTED_ABI_VERSION } from "../src/loader-core.ts";
 async function readWasm(): Promise<Uint8Array> {
   const candidates = [
     path.resolve(process.cwd(), "dist/redis_lua.wasm"),
-    path.resolve(process.cwd(), "wasm/build/redis_lua.wasm")
+    path.resolve(process.cwd(), "wasm/build/redis_lua.wasm"),
   ];
   for (const candidate of candidates) {
     try {
@@ -28,10 +28,7 @@ async function readWasm(): Promise<Uint8Array> {
 async function settleWithin<T>(promise: Promise<T>, ms = 10_000): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`load() did not settle within ${ms}ms`)),
-      ms
-    );
+    timer = setTimeout(() => reject(new Error(`load() did not settle within ${ms}ms`)), ms);
   });
   try {
     return await Promise.race([promise, timeout]);
@@ -159,19 +156,16 @@ async function wasmWithAbiVersion(version: number): Promise<Uint8Array> {
   const wasm = await readWasm();
   // The export entry is the name, a kind byte (0: function) and the index.
   const [index] = readUleb(wasm, abiVersionExport(wasm) + "abi_version".length + 1);
-  const imported = WebAssembly.Module.imports(
-    new WebAssembly.Module(wasm as BufferSource)
-  ).filter((entry) => entry.kind === "function").length;
+  const imported = WebAssembly.Module.imports(new WebAssembly.Module(wasm as BufferSource)).filter(
+    (entry) => entry.kind === "function",
+  ).length;
   let body = sectionEntries(wasm, 10);
   for (let i = imported; i < index; i++) {
     const [size, start] = readUleb(wasm, body);
     body = start + size;
   }
   // Size 4, no locals, `i32.const <version>`, `end`.
-  assert.deepEqual(
-    [...wasm.subarray(body, body + 5)],
-    [0x04, 0x00, 0x41, SUPPORTED_ABI_VERSION, 0x0b]
-  );
+  assert.deepEqual([...wasm.subarray(body, body + 5)], [0x04, 0x00, 0x41, SUPPORTED_ABI_VERSION, 0x0b]);
   wasm[body + 3] = version;
   return wasm;
 }
@@ -207,7 +201,7 @@ test("a binary with a newer ABI version is rejected, naming both versions", asyn
     message:
       `redis_lua.wasm has ABI version ${newer}, but this version of lua-redis-wasm ` +
       `supports ABI version ${SUPPORTED_ABI_VERSION} or older: upgrade lua-redis-wasm, ` +
-      `or use a redis_lua.wasm built from the same release`
+      `or use a redis_lua.wasm built from the same release`,
   };
   await assert.rejects(settleWithin(load({ wasmBytes })), expected);
   await assert.rejects(settleWithin(LuaEngine.createStandalone({ wasmBytes })), expected);
@@ -227,12 +221,11 @@ export default async (options) => {
   delete module._abi_version;
   return module;
 };
-`
+`,
   );
   const newer = SUPPORTED_ABI_VERSION + 1;
-  await assert.rejects(
-    settleWithin(load({ modulePath, wasmBytes: await wasmWithAbiVersion(newer) })),
-    (err: Error) => err.message.startsWith(`redis_lua.wasm has ABI version ${newer},`)
+  await assert.rejects(settleWithin(load({ modulePath, wasmBytes: await wasmWithAbiVersion(newer) })), (err: Error) =>
+    err.message.startsWith(`redis_lua.wasm has ABI version ${newer},`),
   );
   const module = await settleWithin(load({ modulePath, wasmBytes: await readWasm() }));
   assert.equal(module.createStandalone().eval("return 6 * 7"), 42);

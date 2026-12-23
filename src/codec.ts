@@ -39,12 +39,7 @@
  * @module codec
  */
 
-import type {
-  ReplyValue,
-  RedisPropArg,
-  RedisPropHandler,
-  RedisProps,
-} from "./types.js";
+import type { ReplyValue, RedisPropArg, RedisPropHandler, RedisProps } from "./types.js";
 
 /** Reply type tag: null/nil value. Wire format: [0x00][0x00000000] */
 const REPLY_NULL = 0x00;
@@ -329,10 +324,7 @@ export function encodeReplyValue(value: ReplyValue): Buffer {
   }
 
   if (typeof value === "boolean") {
-    return Buffer.concat([
-      header(REPLY_BOOL, 1),
-      Buffer.from([value ? 1 : 0]),
-    ]);
+    return Buffer.concat([header(REPLY_BOOL, 1), Buffer.from([value ? 1 : 0])]);
   }
 
   // Handle numbers and bigints -> INTEGER reply
@@ -361,9 +353,11 @@ export function encodeReplyValue(value: ReplyValue): Buffer {
       return Buffer.concat([header(REPLY_BIG_NUMBER, payload.length), payload]);
     }
     if (Object.prototype.hasOwnProperty.call(value, "verbatim_string")) {
-      const verbatim = (value as {
-        verbatim_string: { format: Buffer; string: Buffer };
-      }).verbatim_string;
+      const verbatim = (
+        value as {
+          verbatim_string: { format: Buffer; string: Buffer };
+        }
+      ).verbatim_string;
       const format = ensureBuffer(verbatim.format, "verbatim format");
       const string = ensureBuffer(verbatim.string, "verbatim string");
       const formatHeader = Buffer.alloc(4);
@@ -384,10 +378,7 @@ export function encodeReplyValue(value: ReplyValue): Buffer {
       return Buffer.concat([header(REPLY_SET, items.length), ...items]);
     }
     if (Object.prototype.hasOwnProperty.call(value, "ok")) {
-      const payload = ensureBuffer(
-        (value as { ok: Buffer }).ok,
-        "status reply",
-      );
+      const payload = ensureBuffer((value as { ok: Buffer }).ok, "status reply");
       return Buffer.concat([header(REPLY_STATUS, payload.length), payload]);
     }
     if (Object.prototype.hasOwnProperty.call(value, "err")) {
@@ -407,9 +398,7 @@ export function encodeReplyValue(value: ReplyValue): Buffer {
 
   // An async callback returns a Promise, which can never be awaited here.
   if (typeof (value as { then?: unknown }).then === "function") {
-    throw new TypeError(
-      "reply must not be a Promise: host callbacks are synchronous",
-    );
+    throw new TypeError("reply must not be a Promise: host callbacks are synchronous");
   }
 
   // Default: treat as bulk string
@@ -462,8 +451,7 @@ export function decodeReply(
     cursor += 8;
     // Return number if within safe integer range, otherwise bigint
     const value =
-      big >= BigInt(Number.MIN_SAFE_INTEGER) &&
-      big <= BigInt(Number.MAX_SAFE_INTEGER)
+      big >= BigInt(Number.MIN_SAFE_INTEGER) && big <= BigInt(Number.MAX_SAFE_INTEGER)
         ? Number(big)
         : big;
     return { value, offset: cursor };
@@ -628,9 +616,7 @@ export function decodeReply(
  * encodeArgArray(["SET", "key", "value"]);  // Strings are UTF-8 encoded
  * ```
  */
-export function encodeArgArray(
-  args: Array<Buffer | Uint8Array | string>,
-): Buffer {
+export function encodeArgArray(args: Array<Buffer | Uint8Array | string>): Buffer {
   const parts: Buffer[] = [];
 
   // Write argument count

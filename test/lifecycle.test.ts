@@ -176,10 +176,7 @@ test("lifecycle: LuaWasmEngine is a deprecated alias of LuaEngine", async () => 
 
   // Both the value and the type carry a @deprecated doc comment.
   const source = await fs.readFile(path.resolve(process.cwd(), "src/engine.ts"), "utf8");
-  for (const declaration of [
-    "export const LuaWasmEngine = LuaEngine;",
-    "export type LuaWasmEngine = LuaEngine;",
-  ]) {
+  for (const declaration of ["export const LuaWasmEngine = LuaEngine;", "export type LuaWasmEngine = LuaEngine;"]) {
     const at = source.indexOf(declaration);
     assert.ok(at > 0, declaration);
     const doc = source.slice(source.lastIndexOf("/**", at), at);
@@ -188,10 +185,7 @@ test("lifecycle: LuaWasmEngine is a deprecated alias of LuaEngine", async () => 
 });
 
 test("lifecycle: load() and LuaWasmModule are deprecated but work as before, silently", async (t) => {
-  const warnings = [
-    t.mock.method(process, "emitWarning", () => {}),
-    t.mock.method(console, "warn", () => {}),
-  ];
+  const warnings = [t.mock.method(process, "emitWarning", () => {}), t.mock.method(console, "warn", () => {})];
 
   const hosted = (await load({ limits: { maxFuel: 1_000_000 } })).create(host());
   assert.ok(hosted instanceof LuaEngine);
