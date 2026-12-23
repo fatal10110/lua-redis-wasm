@@ -68,6 +68,14 @@ int redis_raise_error(lua_State *L, const char *msg);
  * never makes one (#59). */
 void redis_mark_engine_error(lua_State *L, const char *kind, int value_idx, int name_idx);
 
+/* Instructions charged at a time: the interval of the count hook. */
+#define FUEL_HOOK_STEP 1000
+
+/* Charges FUEL_HOOK_STEP instructions for work done in a C function called by L
+ * (defined in runtime.c). Raises the uncatchable fuel kill, and so does not
+ * return, once the budget is spent. */
+void charge_fuel_step(lua_State *L);
+
 /* Decodes the host_redis_props blob and assigns each entry onto the global
  * `redis` table. Returns 0 on success, -1 on a malformed blob. */
 int apply_redis_props(lua_State *L, const uint8_t *buf, size_t len);

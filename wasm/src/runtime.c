@@ -20,7 +20,6 @@
 #include <string.h>
 
 #define DEFAULT_FUEL_LIMIT 10000000
-#define FUEL_HOOK_STEP 1000
 
 static lua_State *g_state = NULL;
 static int64_t g_fuel_remaining = DEFAULT_FUEL_LIMIT;
@@ -914,6 +913,8 @@ void cjson_release_buffers(void);
 /* lua_cmsgpack_checked.c: frees the buffer of a cmsgpack.pack call an error
  * unwound. Called after every script. */
 void cmsgpack_release_buffers(void);
+/* Defined in lua_string_checked.c. */
+void reset_pattern_steps(void);
 
 static void load_redis_modules(lua_State *L) {
   luaLoadLib(L, "cjson", luaopen_cjson);
@@ -973,7 +974,8 @@ static uint32_t current_script_line(lua_State *L) {
 static void fuel_hook(lua_State *L, lua_Debug *ar);
 
 /* Charges FUEL_HOOK_STEP instructions and kills the script once the budget is
- * spent. Called by the count hook and for each new coroutine. Like Redis's
+ * spent. Called by the count hook, for each new coroutine and by the pattern
+ * matcher (lua_string_checked.c). Like Redis's
  * luaMaskCountHook after SCRIPT KILL, the kill then re-hooks the thread to fire
  * on every instruction and line, so the error is raised again right after any
  * pcall that catches it and keeps propagating until it escapes every pcall.
@@ -987,7 +989,7 @@ static void fuel_hook(lua_State *L, lua_Debug *ar);
  * raises again. A handler would run with hooks disabled (an error raised from
  * a hook keeps them off until it is caught), so it could loop forever, and
  * run_script's own handler is not needed as the kill line is recorded here. */
-static void charge_fuel_step(lua_State *L) {
+void charge_fuel_step(lua_State *L) {
   if (!g_fuel_killed) {
     g_fuel_remaining -= FUEL_HOOK_STEP;
     if (g_fuel_remaining > 0) {
@@ -1055,6 +1057,7 @@ static void reset_fuel(void) {
   g_fuel_remaining = g_fuel_limit;
   g_fuel_killed = 0;
   g_fuel_kill_line = 0;
+  reset_pattern_steps();
   if (g_state) {
     lua_sethook(g_state, fuel_hook, LUA_MASKCOUNT, FUEL_HOOK_STEP);
   }

@@ -1,13 +1,13 @@
 /**
  * EngineLimits: maxReplyBytes (enforced while the reply is encoded),
- * maxArgBytes and limit validation. All limits
+ * maxArgBytes, maxFuel for pattern matching, and limit validation. All limits
  * are enforced by the WASM runtime.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { load, LuaEngine } from "../src/index.js";
-import type { EngineLimits, RedisHost, ReplyValue } from "../src/types.js";
+import type { CompatProfile, EngineLimits, RedisHost, ReplyValue } from "../src/types.js";
 
 type ErrReply = { err: Buffer; code?: Buffer; meta?: { line: number; sha: string } };
 
@@ -133,6 +133,141 @@ test("maxArgBytes: the encoded KEYS/ARGV size is limited, inclusively", async ()
   // eval (no KEYS/ARGV) is unaffected.
   assert.equal(exact.eval("return 1"), 1);
   assert.deepEqual(exact.evalWithArgs("return {KEYS[1]}", ["k"], []), [Buffer.from("k")]);
+});
+
+// =============================================================================
+// maxFuel: pattern matching (#116)
+// =============================================================================
+
+const FUEL_KILL = "Script killed by fuel limit";
+// Without the charge these scripts run for minutes or longer.
+const FUEL_TIMEOUT = { timeout: 30_000 };
+const PROFILES: (CompatProfile | undefined)[] = [
+  undefined,
+  "redis-6.2",
+  "redis-7.0",
+  "redis-7.2",
+  "redis-7.4",
+  "redis-8.0",
+  "valkey-8.0",
+  "valkey-9.0",
+];
+
+function assertFuelKill(value: ReplyValue, line: number): void {
+  const reply = assertErr(value, FUEL_KILL);
+  assert.equal(reply.code?.toString("utf8"), "ERR");
+  assert.equal(reply.meta?.line, line);
+}
+
+// Exponential in the number of `a*`.
+const BACKTRACK = "string.rep('a', 20), string.rep('a*', 20) .. 'b'";
+
+for (const profile of PROFILES) {
+  test(`maxFuel (${profile ?? "default"}): a backtracking pattern is killed`, FUEL_TIMEOUT, async () => {
+    for (const limits of [{ maxFuel: 1000 }, {}]) {
+      const engine = await LuaEngine.createStandalone({ limits, profile });
+      assertFuelKill(engine.eval(`local x = 1\nreturn string.find(${BACKTRACK})`), 2);
+      assert.equal(engine.eval("return 1 + 1"), 2);
+    }
+  });
+}
+
+test("maxFuel: every pattern function is charged", FUEL_TIMEOUT, async () => {
+  const engine = await engineWith({ maxFuel: 100_000 });
+  for (const script of [
+    `return string.find(${BACKTRACK})`,
+    `return string.match(${BACKTRACK})`,
+    `return string.gsub(${BACKTRACK}, '')`,
+    `for x in string.gmatch(${BACKTRACK}) do end`,
+    `for x in string.gfind(${BACKTRACK}) do end`,
+    `return string.rep('a', 20):find(string.rep('a*', 20) .. 'b')`,
+    // The other repetitions, and captures.
+    "return string.find(string.rep('a', 30), string.rep('a-', 30) .. 'b')",
+    "return string.find(string.rep('a', 40), string.rep('a?', 40) .. 'b')",
+    "return string.find(string.rep('a', 40), string.rep('(a+)', 20) .. 'b')",
+    // Inside a callback of another match.
+    `return string.gsub('x', 'x', function() return string.find(${BACKTRACK}) end)`,
+  ]) {
+    assertFuelKill(engine.eval(script), 1);
+    assertUsable(engine);
+  }
+});
+
+test("maxFuel: each loop of the matcher is charged for its length", FUEL_TIMEOUT, async () => {
+  // 100,000 instructions are 1,000,000 matcher steps. In each script one kind of
+  // work alone spends them, and the rest is far below.
+  const engine = await engineWith({ maxFuel: 100_000 });
+  const killed = {
+    "characters repeated": "return string.find(string.rep('a', 1.1e6), '^a*$')",
+    "start positions": "return string.find(string.rep('a', 1.1e6), '$')",
+    "balanced scan": "return string.find('(' .. string.rep('a', 1.1e6), '^%b()')",
+    "set per character": "return string.find(string.rep('a', 20), '^[' .. string.rep('b', 1e6) .. 'a]*$')",
+    "set without a character": "local p = '^[' .. string.rep('b', 1e6) .. ']'\nfor i = 1, 20 do string.find('', p) end",
+    "frontier set": "return string.find(string.rep('a', 20), '%f[' .. string.rep('b', 1e6) .. ']')",
+    "back-reference": "local s = '(' .. string.rep('a', 5e5) .. ')'\nreturn string.find(string.rep(s, 12), '^(%b())' .. string.rep('%1', 11))",
+    "replacement string": "return string.gsub(string.rep('a', 1000), '(b*)', string.rep('%1', 1000))",
+    // Many short items, which the matcher passes over without calling itself.
+    "back-references to an empty capture": "return string.find('x', '^(b*)' .. string.rep('%1', 1.1e6))",
+    "back-references to one byte": "return string.find(string.rep('a', 1.2e6), '^(a)' .. string.rep('%1', 1.1e6))",
+    "optional items at the end": "return string.find('', string.rep('a?', 1.1e6))",
+    "short frontiers": "return string.find('a', '^a' .. string.rep('%f[%z]', 1.1e6))",
+  };
+  for (const [name, script] of Object.entries(killed)) {
+    const reply = engine.eval(script);
+    assert.ok(reply && typeof reply === "object" && "err" in reply, `${name}: ${String(reply)}`);
+    assertErr(reply, FUEL_KILL);
+    assertUsable(engine);
+  }
+  // The same back-reference pattern, with fewer comparisons.
+  const few = "local s = '(' .. string.rep('a', 5e5) .. ')'\nreturn string.find(string.rep(s, 3), '^(%b())%1%1')";
+  assert.equal(engine.eval(few), 1);
+});
+
+test("maxFuel: many short matches are charged too", FUEL_TIMEOUT, async () => {
+  const engine = await engineWith({ maxFuel: 20_000 });
+  const script = (n: number) =>
+    `local s = string.rep('a', 1000) for i = 1, ${n} do string.find(s, '^a*$') end return 'done'`;
+  assert.equal(String(engine.eval(script(100))), "done");
+  assertFuelKill(engine.eval(script(300)), 1);
+});
+
+test("maxFuel: each evaluation counts its own matcher steps", FUEL_TIMEOUT, async () => {
+  // 15,000 steps are charged as 1000 instructions, and 5000 steps are left over.
+  const engine = await engineWith({ maxFuel: 2000 });
+  for (let i = 0; i < 5; i++) {
+    assert.equal(engine.eval("return string.find(string.rep('a', 15000), '^a*$')"), 1);
+  }
+  assertFuelKill(engine.eval("return string.find(string.rep('a', 20000), '^a*$')"), 1);
+});
+
+test("maxFuel: a script cannot catch the kill of a pattern", FUEL_TIMEOUT, async () => {
+  const engine = await engineWith({ maxFuel: 100_000 });
+  for (const script of [
+    `while true do pcall(string.find, ${BACKTRACK}) end`,
+    `pcall(string.gsub, ${BACKTRACK}, '') return 'returned normally'`,
+    `xpcall(function() string.match(${BACKTRACK}) end, function() while true do end end) return 1`,
+    `return coroutine.wrap(function() return string.find(${BACKTRACK}) end)()`,
+    `local co = coroutine.create(function() for x in string.gmatch(${BACKTRACK}) do end end) coroutine.resume(co) return 1`,
+    `local co = coroutine.wrap(function() while true do pcall(string.find, ${BACKTRACK}) end end) while true do pcall(co) end`,
+    `return string.gsub('x', 'x', function() pcall(string.find, ${BACKTRACK}) return 'y' end)`,
+  ]) {
+    assertFuelKill(engine.eval(script), 1);
+    assertUsable(engine);
+  }
+});
+
+test("maxFuel: ordinary patterns over 1 MB of text fit the default budget together", FUEL_TIMEOUT, async () => {
+  const engine = await engineWith({});
+  const reply = engine.eval(`local s = string.rep('The quick brown fox, id=42; jumps over (the) lazy dog.\\n', 20000)
+local words, pairs_ = 0, 0
+for w in s:gmatch('%w+') do words = words + 1 end
+for k, v in s:gmatch('(%w+)=(%w+)') do pairs_ = pairs_ + 1 end
+return {
+  words, pairs_, #s:match('^%s*(.-)%s*$'), #s:match('^.*$'),
+  (select(2, s:gsub('%s+', ' '))), (select(2, s:gsub('[^%w_]', '_'))),
+  (select(2, s:gsub('(.-)\\n', '%1;'))), (select(2, s:gsub('%b()', ''))),
+}`);
+  assert.deepEqual(reply, [220000, 20000, 1099999, 1100000, 200000, 320000, 20000, 20000]);
 });
 
 // =============================================================================

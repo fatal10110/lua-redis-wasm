@@ -1,0 +1,165 @@
+/**
+ * Pattern matching through lua_string_checked.c, which charges the matcher to
+ * maxFuel (#116; the charges are tested in limits.test.ts): results and error
+ * messages stay those of the server.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { LuaEngine } from "../src/index.js";
+import type { CompatProfile } from "../src/types.js";
+
+const PROFILES: (CompatProfile | undefined)[] = [
+  undefined,
+  "redis-6.2",
+  "redis-7.0",
+  "redis-7.2",
+  "redis-7.4",
+  "redis-8.0",
+  "valkey-8.0",
+  "valkey-9.0",
+];
+
+// The replies are those of redis 6.2, 7.0, 7.2, 7.4, 8.0 and valkey 8.0, 9.0,
+// which all answer the same.
+const SCRIPT = `local out = {}
+local function show(...)
+  local t = {}
+  for i = 1, select('#', ...) do
+    local v = select(i, ...)
+    t[i] = tostring(type(v) == 'table' and v.err or v)
+  end
+  return table.concat(t, '|')
+end
+local function add(name, ...) out[#out + 1] = show(pcall(string[name], ...)) end
+add('find', 'key = value', '(%w+)%s*=%s*(%w+)')
+add('find', 'hello world', 'o w', 1, true)
+add('find', 'hello', 'l+', -2)
+add('find', 'abc', '', 10)
+add('match', '  trim me  ', '^%s*(.-)%s*$')
+add('match', 'x "a\\'b" y', '(["\\'])(.-)%1')
+add('match', 'f(a(b)c)(d', '%b()')
+add('match', 'THE (quick) fox', '%f[%a]%l+')
+add('match', 'a]b', '[]]()')
+add('match', string.rep('a', 32), string.rep('(a?)', 32))
+add('gsub', 'hello', '', '-')
+add('gsub', 'abc', '%w', '%0%0', 2)
+add('gsub', 'abc', '(a)(b)', '%2%1')
+add('gsub', 'a b', '%a', {a = 1, b = false})
+add('gsub', 'a b', '%a', function(c) return c == 'a' and 'x' or nil end)
+add('gsub', 'one two', '%a+', function(w) return (w:gsub('.', '%0.')) end)
+add('find', 'a', '[a')
+add('find', 'a', '[')
+add('find', 'a', '%')
+add('find', 'a', '(a')
+add('find', 'a', 'a)')
+add('find', 'a', '%1')
+add('find', 'a', '(a%1)')
+add('find', 'a', '%b')
+add('find', 'a', '%bx')
+add('find', 'a', '%f')
+add('find', 'a', '%fa')
+add('match', 'a', string.rep('()', 33))
+add('gsub', 'abc', 'b', '%2')
+add('gsub', 'abc', 'b', true)
+add('gsub', 'abc', 'b', function() return {} end)
+add('gsub', 'abc', 'b', function() error('in callback') end)
+add('gsub', 'abc')
+add('find', 'a', {})
+add('gmatch', nil, 'a')
+out[#out + 1] = show(pcall(function() return ('x'):find('[a') end))
+out[#out + 1] = show(pcall(function() for w in ('x'):gmatch('%') do end end))
+out[#out + 1] = show(pcall(function() return string.gsub('x', '%f', '') end))
+local words = {}
+for w in ('one  two;three'):gmatch('%a+') do words[#words + 1] = w end
+for i in ('ab'):gmatch('()') do words[#words + 1] = i end
+out[#out + 1] = show(unpack(words))
+out[#out + 1] = show(string.gfind == string.gmatch)
+
+-- 1000 random patterns, most of them odd and many of them malformed: a digest
+-- of all results and error messages for each 200.
+local seed = 116
+local function random(list)
+  seed = (seed * 1103515245 + 12345) % 2147483648
+  return list[math.floor(seed / 65536) % #list + 1]
+end
+local items = {'a', 'b', '.', '%a', '%s', '%d', '%S', '[ab]', '[^a]', '[a-c%d]', '[%w_]', '(', ')', '(', ')',
+  '()', '%1', '%2', '%b()', '%f[%w]', '%f[%s]', '%.', '\\0', '$', '^', '[', ']', '%', 'l'}
+local repeats = {'', '', '', '', '*', '+', '-', '?'}
+for batch = 1, 5 do
+  local digest = ''
+  for i = 1, 200 do
+    local p = {}
+    for j = 1, random({1, 2, 3, 4, 5, 6, 7}) do p[j] = random(items) .. random(repeats) end
+    p = table.concat(p)
+    for _, s in ipairs({'abba (ab) 12', 'a\\0b l.l b2'}) do
+      digest = redis.sha1hex(table.concat({
+        digest, p,
+        show(pcall(string.find, s, p)), show(pcall(string.match, s, p, 3)),
+        show(pcall(string.gsub, s, p, '<%0%1>')), show(pcall(string.gsub, s, p, function(a) return a == 'a' and 'x' end)),
+        show(pcall(function()
+          local all = {}
+          for a, b in string.gmatch(s, p) do all[#all + 1] = tostring(a) .. ',' .. tostring(b) end
+          return unpack(all)
+        end)),
+      }, '\\n'))
+    end
+  end
+  out[#out + 1] = digest
+end
+return out
+`;
+const REPLY = [
+  "true|1|11|key|value",
+  "true|5|7",
+  "true|4|4",
+  "true|4|3",
+  "true|trim me",
+  "true|\"|a'b",
+  "true|(a(b)c)",
+  "true|quick",
+  "true|3",
+  "true|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a",
+  "true|-h-e-l-l-o-|6",
+  "true|aabbc|2",
+  "true|bac|1",
+  "true|1 b|2",
+  "true|x b|2",
+  "true|o.n.e. t.w.o.|2",
+  "false|malformed pattern (missing ']')",
+  "false|malformed pattern (missing ']')",
+  "false|malformed pattern (ends with '%')",
+  "false|unfinished capture",
+  "true|nil",
+  "false|invalid capture index",
+  "false|invalid capture index",
+  "false|unbalanced pattern",
+  "false|unbalanced pattern",
+  "false|missing '[' after '%f' in pattern",
+  "false|missing '[' after '%f' in pattern",
+  "false|too many captures",
+  "false|invalid capture index",
+  "false|bad argument #3 to '?' (string/function/table expected)",
+  "false|invalid replacement value (a table)",
+  "false|user_script:42: in callback",
+  "false|bad argument #2 to '?' (string expected, got no value)",
+  "false|bad argument #2 to '?' (string expected, got table)",
+  "false|bad argument #1 to '?' (string expected, got nil)",
+  "false|user_script:46: malformed pattern (missing ']')",
+  "false|user_script:47: malformed pattern (ends with '%')",
+  "false|user_script:48: missing '[' after '%f' in pattern",
+  "one|two|three|1|2|3",
+  "true",
+  "378a4388311616a4c473799aa76d747aee6654d0",
+  "4c51d3e04c980ea95170745faefd7a0b6b1aa087",
+  "b830f56bbe118fb8ed54aa20eb59045fe04bc2e0",
+  "1c5a5a375b2dbf187fd819cdff6aaa305fcf482e",
+  "d8e977ff6b179b827bd8f1e38c7dfa7bb1d486d0",
+];
+
+for (const profile of PROFILES) {
+  test(`string patterns (${profile ?? "default"}): results and errors are the server's`, async () => {
+    const reply = (await LuaEngine.createStandalone({ profile })).eval(SCRIPT);
+    assert.ok(Array.isArray(reply), `expected an array, got ${JSON.stringify(reply)}`);
+    assert.deepEqual(reply.map(String), REPLY);
+  });
+}
