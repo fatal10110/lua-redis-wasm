@@ -26,8 +26,9 @@ function bufferEqual(a: Buffer, b: Buffer): boolean {
 
 test("eval + redis.call + binary safety + error paths", async () => {
   await resolveWasmPath();
-  let lastCallArgs: Buffer[] | null = null;
-  let lastPcallArgs: Buffer[] | null = null;
+  // Set only in the callbacks: the casts keep TypeScript from narrowing them to null.
+  let lastCallArgs = null as Buffer[] | null;
+  let lastPcallArgs = null as Buffer[] | null;
 
   const module = await load();
   const engine = module.create({

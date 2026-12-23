@@ -34,6 +34,12 @@ function bufferEqual(a: Buffer, b: Buffer): boolean {
   return a.length === b.length && a.compare(b) === 0;
 }
 
+/** The text of a bulk string reply; fails on any other reply. */
+function text(value: ReplyValue): string {
+  assert.ok(Buffer.isBuffer(value), `expected a bulk string, got ${String(value)}`);
+  return value.toString("utf8");
+}
+
 // Simple host implementation for testing
 function createTestHost(overrides: Partial<RedisHost> = {}): RedisHost {
   return {
@@ -133,7 +139,7 @@ test("redis.call: null nested in array reply becomes false", async () => {
   const engine = module.create(
     createTestHost({ redisCall: () => [Buffer.from("a"), null], redisPcall: () => [Buffer.from("a"), null] })
   );
-  assert.equal(engine.eval("local r = redis.call('MGET','a','b'); return type(r[2])").toString(), "boolean");
+  assert.equal(text(engine.eval("local r = redis.call('MGET','a','b'); return type(r[2])")), "boolean");
 });
 
 test("redis.call: null reply becomes nil after redis.setresp(3)", async () => {
@@ -327,14 +333,14 @@ test("eval: Redis-allowed builtins are exposed (issue #16)", async () => {
   const engine = module.create(createTestHost());
   // These are on Redis's allow lists (lua_builtins_allow_list / libraries_allow_list);
   // we must not over-restrict them.
-  assert.equal(engine.eval("return type(loadstring)").toString(), "function");
-  assert.equal(engine.eval("return type(load)").toString(), "function");
-  assert.equal(engine.eval("return type(collectgarbage)").toString(), "function");
-  assert.equal(engine.eval("return type(gcinfo)").toString(), "function");
-  assert.equal(engine.eval("return type(os)").toString(), "table");
+  assert.equal(text(engine.eval("return type(loadstring)")), "function");
+  assert.equal(text(engine.eval("return type(load)")), "function");
+  assert.equal(text(engine.eval("return type(collectgarbage)")), "function");
+  assert.equal(text(engine.eval("return type(gcinfo)")), "function");
+  assert.equal(text(engine.eval("return type(os)")), "table");
   // os is sandboxed to os.clock only (vendored loslib sandbox_syslib).
-  assert.equal(engine.eval("return type(os.clock)").toString(), "function");
-  assert.equal(engine.eval("return type(os.execute)").toString(), "nil");
+  assert.equal(text(engine.eval("return type(os.clock)")), "function");
+  assert.equal(text(engine.eval("return type(os.execute)")), "nil");
 });
 
 test("eval: writing a global is blocked by the native readonly flag", async () => {
@@ -370,7 +376,7 @@ test("eval: reassigning an existing global is blocked (regression: __newindex ga
   // leak into the next script.
   const reassign = engine.eval("KEYS = 5\nreturn 1");
   assert.ok(reassign && typeof reassign === "object" && "err" in reassign, `KEYS reassign not blocked`);
-  assert.equal(engine.eval("return type(KEYS)").toString(), "table");
+  assert.equal(text(engine.eval("return type(KEYS)")), "table");
 });
 
 test("eval: setfenv/getfenv are removed (sandbox-escape vectors)", async () => {
@@ -404,7 +410,7 @@ test("eval: library tables are locked recursively like Redis", async () => {
     );
   }
   // Reads/calls on those tables still work.
-  assert.equal(engine.eval("return type(redis.call)").toString(), "function");
+  assert.equal(text(engine.eval("return type(redis.call)")), "function");
 });
 
 test("eval: non-integer number return is truncated to integer", async () => {
@@ -558,14 +564,14 @@ test("redis.error_reply: wrong number or type of arguments returns an error tabl
 test("returned error values without an uppercase code keep the whole message", async () => {
   await resolveWasmPath();
   type Err = { err: Buffer; code?: Buffer };
-  const host = createTestHost({
+  const host: RedisHost = createTestHost({
     redisCall(args) {
       const cmd = args[0]?.toString("utf8");
       if (cmd === "NOCODE") return { err: Buffer.from("no such key") };
       throw new Error("connection lost");
     },
     redisPcall(args) {
-      return this.redisCall(args);
+      return host.redisCall(args);
     },
   });
   const module = await load();
@@ -1091,7 +1097,8 @@ test("redis.pcall: success returns normal value", async () => {
 test("redis.log: calls host log handler", async () => {
   await resolveWasmPath();
   let loggedLevel: number | null = null;
-  let loggedMessage: Buffer | null = null;
+  // Set only in the callback: the cast keeps TypeScript from narrowing it to null.
+  let loggedMessage = null as Buffer | null;
 
   const host = createTestHost({
     log(level, message) {
@@ -1257,7 +1264,7 @@ test("Lua: math.random is deterministic and seedable", async () => {
 
   const first = engine.eval("return math.random(100)");
   const second = engine.eval("return math.random(100)");
-  assert.equal(typeof first, "number");
+  assert.ok(typeof first === "number", `expected a number, got ${String(first)}`);
   assert.ok(first >= 1 && first <= 100);
   assert.notEqual(second, first);
 
@@ -1738,7 +1745,7 @@ function assertGlobalAbsent(engine: LuaEngine, name: string): void {
 test("compat redis6.2: print kept, os absent, server absent", async () => {
   const module = await load({ profile: "redis-6.2" });
   const engine = module.create(createTestHost());
-  assert.equal(engine.eval("return type(print)").toString(), "function");
+  assert.equal(text(engine.eval("return type(print)")), "function");
   assert.equal(engine.eval("print('x') return 1"), 1); // print runs, returns nil
   assertGlobalAbsent(engine, "os");
   assertGlobalAbsent(engine, "server");
@@ -1755,7 +1762,7 @@ test("compat redis7.2: print absent, os absent, server absent", async () => {
 test("compat redis8.0: os present, server absent (redis has no server alias)", async () => {
   const module = await load({ profile: "redis-8.0" });
   const engine = module.create(createTestHost());
-  assert.equal(engine.eval("return type(os)").toString(), "table");
+  assert.equal(text(engine.eval("return type(os)")), "table");
   assertGlobalAbsent(engine, "print");
   assertGlobalAbsent(engine, "server");
 });
@@ -1763,7 +1770,7 @@ test("compat redis8.0: os present, server absent (redis has no server alias)", a
 test("compat valkey8.0: os present, server aliases redis", async () => {
   const module = await load({ profile: "valkey-8.0" });
   const engine = module.create(createTestHost());
-  assert.equal(engine.eval("return type(os)").toString(), "table");
+  assert.equal(text(engine.eval("return type(os)")), "table");
   assert.equal(engine.eval("return server == redis"), 1);
   assertGlobalAbsent(engine, "print");
 });
@@ -1771,14 +1778,14 @@ test("compat valkey8.0: os present, server aliases redis", async () => {
 test("compat: per-flag override is merged over the profile", async () => {
   const module = await load({ profile: "redis-7.2", compat: { os: true } });
   const engine = module.create(createTestHost());
-  assert.equal(engine.eval("return type(os)").toString(), "table");
+  assert.equal(text(engine.eval("return type(os)")), "table");
   assertGlobalAbsent(engine, "server"); // unchanged by the override
 });
 
 test("compat: default (no profile) keeps historical behavior", async () => {
   const module = await load();
   const engine = module.create(createTestHost());
-  assert.equal(engine.eval("return type(os)").toString(), "table");
+  assert.equal(text(engine.eval("return type(os)")), "table");
   assert.equal(engine.eval("return server == redis"), 1);
   assertGlobalAbsent(engine, "print");
 });

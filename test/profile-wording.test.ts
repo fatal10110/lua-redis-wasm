@@ -25,9 +25,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { load, LuaEngine } from "../src/index.js";
-import type { CompatOverrides, CompatProfile, RedisHost, ReplyValue } from "../src/types.js";
-
-type ErrReply = { err: Buffer; code?: Buffer; meta?: { line: number } };
+import type { CompatOverrides, CompatProfile, RedisHost, ReplyError, ReplyValue } from "../src/types.js";
 
 const host: RedisHost = {
   redisCall() {
@@ -50,7 +48,7 @@ function text(value: ReplyValue): string {
 
 function assertErr(value: ReplyValue, err: string, code: string | undefined, line?: number): void {
   assert.ok(value && typeof value === "object" && "err" in value, `expected an error reply, got ${String(value)}`);
-  const reply = value as ErrReply;
+  const reply = value as ReplyError;
   assert.equal(reply.err.toString("utf8"), err);
   assert.equal(reply.code?.toString("utf8"), code);
   if (line !== undefined) {
@@ -220,16 +218,14 @@ function assertPcallArgType(engine: LuaEngine, w: Wording): void {
     ok: Buffer.from("OK"),
   });
   // Returned or rethrown, it is an ordinary error: no engine kind.
-  const returned = engine.eval("return redis.pcall('set', 'k', {})") as ErrReply & { meta?: { kind?: string } };
+  const returned = engine.eval("return redis.pcall('set', 'k', {})") as ReplyError;
   if (w.table) {
     assertErr(returned, msg, "ERR");
   } else {
     assertErr(returned, at("@user_script: 1"), undefined);
   }
   assert.equal(returned.meta?.kind, undefined);
-  const rethrown = engine.eval("local e = redis.pcall('set', 'k', {})\nerror(e)") as ErrReply & {
-    meta?: { kind?: string };
-  };
+  const rethrown = engine.eval("local e = redis.pcall('set', 'k', {})\nerror(e)") as ReplyError;
   if (w.table) {
     assertErr(rethrown, msg, "ERR", 2);
   } else {
@@ -238,7 +234,7 @@ function assertPcallArgType(engine: LuaEngine, w: Wording): void {
   }
   assert.equal(rethrown.meta?.kind, undefined);
   // redis.call keeps raising the engine error.
-  const raised = engine.eval("\nredis.call('set', 'k', {})") as ErrReply & { meta?: { kind?: string } };
+  const raised = engine.eval("\nredis.call('set', 'k', {})") as ReplyError;
   assertErr(raised, "command-arg-type", "ERR", 2);
   assert.equal(raised.meta?.kind, "command-arg-type");
   assert.equal(engine.eval("return 1 + 1"), 2);
