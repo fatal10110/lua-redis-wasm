@@ -74,7 +74,8 @@ Hosts should return plain, undecorated error messages from their callbacks.
 
 `meta` is present on script-aborting errors:
 
-- `line` (1-based script line) and `sha` (the script's SHA1) are always set.
+- `line` (1-based, in the script unless `source` is set) and `sha` (the script's
+  SHA1) are always set.
   Decorate the message with them as Redis does:
   `<message> script: <sha>, on @user_script:<line>.` (not for a compile
   error, see below). Redis 6.2 words it

@@ -45,10 +45,10 @@ All limits are enforced by the WASM runtime.
   script. No `xpcall` message handler runs for it, and a kill inside a
   coroutine stops the whole script.
 - Every coroutine costs at least 1000 instructions: `coroutine.create` and
-  `coroutine.wrap` charge the coroutine's first 1000 up front, and it is charged
-  again after each further 1000 it runs. Work spread over many short coroutines
-  is therefore bounded by the budget too; the default one allows just under
-  10,000 coroutines per evaluation.
+  `coroutine.wrap` charge 1000 up front, and the coroutine is charged another
+  1000 after every 1000 it runs. Work spread over many short coroutines is
+  therefore bounded by the budget too; the default one allows just under 10,000
+  coroutines per evaluation.
 
 ## Memory
 - The WASM heap is fixed at 64 MiB, of which 2 MiB is the C stack, leaving

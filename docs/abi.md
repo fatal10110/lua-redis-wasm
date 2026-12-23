@@ -118,8 +118,8 @@ struct ScriptErrorPayload {
     the Redis 6.2 error model (no compat flag `0x10`), never with the other
     flags. A string error (code `ERR`, as below).
   - none of these: a string (or other value) error, or any error in the Redis 6.2
-    error model. Redis sends it as `-ERR <message>` (Redis 7's error handler
-    wraps it as `{err='ERR ' .. tostring(err)}`; Redis 6.2 replies
+    error model but the `0x08` one. Redis sends it as `-ERR <message>` (Redis
+    7's error handler wraps it as `{err='ERR ' .. tostring(err)}`; Redis 6.2 replies
     `-ERR Error running script ...`), so the host reports code `ERR` and the
     whole message, whatever its first word, `ERR` included (`error('ERR x', 0)`
     → `-ERR ERR x`, as Redis 7 sends it). The engine's own errors carry no

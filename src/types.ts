@@ -63,8 +63,8 @@
  * engine composes NO user-facing prose; it classifies the error and lets the
  * host pick the wording (which for these is Redis-version-specific).
  *
- * - `line` (1-based script line) and `sha` (the script's SHA1, already computed
- *   by the engine) are always present.
+ * - `line` (1-based, in the script unless `source` is present) and `sha` (the
+ *   script's SHA1, already computed by the engine) are always present.
  * - `source` is the Lua chunk `line` is in, present only when that is not the
  *   script (`@user_script`). The one value is `@err_handler_def`, in the Redis
  *   6.2 error model (`redis-6.2`, or `compat.tableErrors: false`): Redis 6.2's
@@ -422,9 +422,11 @@ export type CompatOverrides = {
    * errors as `{err=...}` tables, and the global `pcall` returns the `err`
    * string of a caught error table (`xpcall` handlers see the table). Also
    * `redis.error_reply` derives the error code (`'foo'` -> `ERR foo`) and the
-   * `redis.log` argument errors carry the `ERR` code. Off, errors are plain
-   * strings and `redis.error_reply` returns its argument unchanged, as in
-   * Redis 6.2. Redis 7.0+ / Valkey. Default: true.
+   * `redis.log` argument errors carry the `ERR` code. Off, as in Redis 6.2,
+   * errors are plain strings, `redis.error_reply` returns its argument
+   * unchanged, and an uncaught error value that is not a string or number is
+   * reported as the error handler's own failure (`ReplyErrorMeta.source`).
+   * Redis 7.0+ / Valkey. Default: true.
    */
   tableErrors?: boolean;
   /**

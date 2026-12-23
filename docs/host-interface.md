@@ -65,10 +65,11 @@ use `%.17g` as those versions do (`3.3` → `3.2999999999999998`), and
 
 ### Call context
 Both handlers, and `redisProps` host functions, receive `ctx: { source, line }`,
-the caller of `redis.call`/`redis.pcall` or of the function, exactly as Redis 6.2's `luaPushError` sees it (stack
-level 1): `source` (a `Buffer`) is `"@user_script"` for the script, the chunk
-for `loadstring` code, or `"=[C]"` (line `-1`) for a C caller such as
-`pcall(redis.pcall, ...)`. `source` is empty when unknown.
+the caller of `redis.call`/`redis.pcall` or of the function, exactly as Redis
+6.2's `luaPushError` sees it (stack level 1): `source` (a `Buffer`) is
+`"@user_script"` for the script, the chunk for `loadstring` code, or `"=[C]"`
+(line `-1`) for a C caller such as `pcall(redis.pcall, ...)`. `source` is empty
+when unknown.
 
 Use it to emit Redis 6.2's pcall error prefix, keeping `source` as bytes (a
 template literal would UTF-8-decode it):
@@ -171,8 +172,9 @@ const engine = await LuaEngine.create({
           throw new Error("redis.set_repl() requires one argument.");
         }
         // Redis reads the flags with lua_tonumber: a value that is not a number is 0.
-        const flags = Buffer.isBuffer(args[0]) ? Number(args[0].toString()) : args[0];
-        if (typeof flags === "number" && (Math.trunc(flags) & ~3) !== 0) {
+        const flags = Buffer.isBuffer(args[0]) ? Number(args[0].toString()) || 0 : args[0];
+        // Truncated to 0..3. Not a bit test: `&` would wrap 2^32 to 0.
+        if (typeof flags === "number" && !(flags > -1 && flags < 4)) {
           throw new Error(
             "Invalid replication flags. Use REPL_AOF, REPL_REPLICA, REPL_ALL or REPL_NONE.",
           );
