@@ -182,7 +182,8 @@ export class LuaEngine {
    */
   static async create(options: EngineOptions): Promise<LuaEngine> {
     const module = await load(options);
-    return module.create(options.host);
+    // `?.`: untyped callers may pass nothing; create() names the missing host.
+    return module.create(options?.host);
   }
 
   /**
@@ -1065,7 +1066,13 @@ function resolveCompatFlags(
   overrides?: CompatOverrides,
 ): number {
   const base = profile ? COMPAT_PROFILES[profile] : COMPAT_DEFAULT;
-  const merged = { ...base, ...overrides };
+  // A key set to undefined is not an override: it keeps the profile's value.
+  const merged: Required<CompatOverrides> = {
+    ...base,
+    ...Object.fromEntries(
+      Object.entries(overrides ?? {}).filter(([, value]) => value !== undefined),
+    ),
+  };
   return (
     (merged.print ? COMPAT_PRINT : 0) |
     (merged.os ? COMPAT_OS : 0) |
@@ -1073,21 +1080,44 @@ function resolveCompatFlags(
     (merged.reseedRandom ? COMPAT_RESEED_RANDOM : 0) |
     (merged.tableErrors ? COMPAT_TABLE_ERRORS : 0) |
     (merged.shebang ? COMPAT_SHEBANG : 0) |
-    // An explicit undefined keeps the profile's format. `?.`: an unknown profile
-    // (untyped callers) has no entry and selects no flag.
-    NUMBER_ARG_FORMAT_BITS[merged.numberArgFormat ?? base?.numberArgFormat] |
+    NUMBER_ARG_FORMAT_BITS[merged.numberArgFormat] |
     (profile ? COMPAT_PROFILE_WORDING[profile] : 0)
   );
 }
 
-/** Rejects an unknown `numberArgFormat`, which would silently select "shortest". */
-function validateCompat(compat: CompatOverrides | undefined): void {
-  const format = compat?.numberArgFormat;
-  if (format !== undefined && !Object.hasOwn(NUMBER_ARG_FORMAT_BITS, format)) {
-    const known = Object.keys(NUMBER_ARG_FORMAT_BITS).map((name) => `"${name}"`);
+/** Rejects a value that is set but is no key of `known`. */
+function validateChoice(name: string, value: unknown, known: object): void {
+  if (value !== undefined && !Object.hasOwn(known, value as PropertyKey)) {
+    const choices = Object.keys(known).map((choice) => `"${choice}"`);
     throw new RangeError(
-      `compat.numberArgFormat must be one of ${known.join(", ")}, got ${String(format)}`,
+      `${name} must be one of ${choices.join(", ")}, got ${String(value)}`,
     );
+  }
+}
+
+/** The on/off `compat` keys: all but the `numberArgFormat` choice. */
+const COMPAT_BOOLEAN_KEYS = (
+  Object.keys(COMPAT_DEFAULT) as Array<keyof CompatOverrides>
+).filter((key) => key !== "numberArgFormat");
+
+/**
+ * Rejects override values that would silently select something else: an unknown
+ * `numberArgFormat` ("shortest"), or a flag that is not a boolean (its
+ * truthiness, so "false" would turn it on).
+ */
+function validateCompat(compat: CompatOverrides | undefined): void {
+  validateChoice(
+    "compat.numberArgFormat",
+    compat?.numberArgFormat,
+    NUMBER_ARG_FORMAT_BITS,
+  );
+  for (const key of COMPAT_BOOLEAN_KEYS) {
+    const value = compat?.[key];
+    if (value !== undefined && typeof value !== "boolean") {
+      throw new RangeError(
+        `compat.${key} must be a boolean, got ${String(value)}`,
+      );
+    }
   }
 }
 
@@ -1109,6 +1139,30 @@ function validateLimits(limits: EngineLimits | undefined): void {
     if (value !== undefined && !(Number.isInteger(value) && value >= 0)) {
       throw new RangeError(
         `limits.${name} must be a non-negative integer, got ${String(value)}`,
+      );
+    }
+  }
+}
+
+/**
+ * Rejects a missing or incomplete host, which would otherwise fail only when a
+ * script calls it.
+ */
+function validateHost(host: RedisHost | undefined): void {
+  if (host === null || (typeof host !== "object" && typeof host !== "function")) {
+    throw new TypeError(
+      "host must be an object with redisCall, redisPcall and log functions, " +
+        `got ${host === null ? "null" : typeof host}`,
+    );
+  }
+  for (const name of ["redisCall", "redisPcall", "log", "onSetResp"] as const) {
+    const callback: unknown = host[name];
+    if (name === "onSetResp" && callback === undefined) {
+      continue; // optional
+    }
+    if (typeof callback !== "function") {
+      throw new TypeError(
+        `host.${name} must be a function, got ${callback === null ? "null" : typeof callback}`,
       );
     }
   }
@@ -1149,6 +1203,8 @@ export class LuaWasmModule {
    *
    * @param host - Redis host implementation
    * @returns Configured LuaEngine instance
+   * @throws TypeError if `host` is missing or a callback is not a function; the
+   *   module stays usable
    * @throws Error if module has already been used
    *
    * @example
@@ -1168,6 +1224,7 @@ export class LuaWasmModule {
    * ```
    */
   create(host: RedisHost): LuaEngine {
+    validateHost(host);
     const { exports, handlers } = this.consume();
 
     this.wireHostCallbacks(exports, handlers, host);
@@ -1323,6 +1380,7 @@ export class LuaWasmModule {
  */
 export async function load(options: LoadOptions = {}): Promise<LuaWasmModule> {
   validateLimits(options.limits);
+  validateChoice("profile", options.profile, COMPAT_PROFILES);
   validateCompat(options.compat);
 
   // Mutable handlers - these will be set by wireHostCallbacks/wireStandaloneCallbacks

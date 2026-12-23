@@ -346,6 +346,47 @@ test("decodeReply: throws on truncated big number payload", () => {
   assert.throws(() => decodeReply(buf), { message: "ERR reply decoding failed" });
 });
 
+test("decodeReply: throws on a truncated bulk, status or error payload, nested too", () => {
+  const replies: ReplyValue[] = [
+    Buffer.from("hello world"),
+    { ok: Buffer.from("OK") },
+    { err: Buffer.from("boom"), code: Buffer.from("ERR") },
+  ];
+  for (const reply of replies) {
+    for (const value of [reply, [1, reply], { map: [[1, reply]] } as ReplyValue]) {
+      const encoded = encodeReplyValue(value);
+      assert.deepEqual(decodeReply(encoded).value, value);
+      for (let end = 0; end < encoded.length; end += 1) {
+        assert.throws(
+          () => decodeReply(encoded.subarray(0, end)),
+          { message: "ERR reply decoding failed" },
+          `${end} of ${encoded.length} bytes`,
+        );
+      }
+    }
+  }
+});
+
+test("encodeReplyValue: accepts every int64, rejects other numbers", () => {
+  const max = 2n ** 63n - 1n;
+  for (const value of [0, -5, Number.MAX_SAFE_INTEGER, max, -max - 1n]) {
+    assert.equal(decodeReply(encodeReplyValue(value)).value, value);
+  }
+  assert.equal(decodeReply(encodeReplyValue(-(2 ** 63))).value, -max - 1n);
+
+  for (const value of [1.5, NaN, Infinity, -Infinity, 1e300, 2 ** 63, max + 1n, -max - 2n]) {
+    assert.throws(
+      () => encodeReplyValue([value]),
+      {
+        name: "RangeError",
+        message:
+          "number reply must be an integer in the signed 64-bit range; return any other number as a Buffer or { double }",
+      },
+      String(value),
+    );
+  }
+});
+
 test("decodeReply: throws on unknown type", () => {
   const buf = Buffer.from([0xff, 0, 0, 0, 0]);
   assert.throws(() => decodeReply(buf), { message: "ERR unknown reply type" });
