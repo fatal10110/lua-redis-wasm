@@ -124,7 +124,7 @@ out[#out + 1] = show((string.find('ab\\0\\255cdefgh,ab\\0\\255cdefgh', '(.-),%1'
 out[#out + 1] = show((string.find('ab\\0\\255cdefgh,ab\\0\\254cdefgh', '^(.-),%1')))
 add('find', 'aXbXa', '(a)X(b)X%1')
 add('find', 'abc', '()%1')
-add('find', 'abXcdXcd', '(ab)X(cd)X%2')
+add('find', 'abXcdeXcde', '(ab)X(cde)X%2')
 -- The bytes behind the subject are not compared: the first is a NUL.
 add('find', 'a\\0a', '^(..)%1')
 return out
@@ -194,7 +194,7 @@ const REPLY = [
   "nil",
   "true|1|5|a|b",
   "true|nil",
-  "true|1|8|ab|cd",
+  "true|1|10|ab|cde",
   "true|nil",
 ];
 
