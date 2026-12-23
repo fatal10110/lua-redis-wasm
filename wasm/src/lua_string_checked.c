@@ -11,7 +11,8 @@
  * call first (or, for a scan, right after) counts what it costs in matcher
  * steps, and every STEPS_PER_CHARGE steps charge the budget like FUEL_HOOK_STEP
  * instructions. The matcher's code is the vendored one, so its results and error
- * messages are too. string.find, match, gmatch, gfind and gsub all go through it.
+ * messages are too; only the end of a [set] is found by a copy, charged_set_end.
+ * string.find, match, gmatch, gfind and gsub all go through it.
  *
  * A plain string.find (no special characters, or plain = true) does not use the
  * matcher but lmemfind, which can take the product of the two lengths (#145). It
@@ -58,7 +59,8 @@ static void charge_steps(lua_State *L, size_t steps) {
  * short it is, or a pattern of many such items is free: this function covers the
  * first three and the next two functions the others.
  *
- * classend(), which returned `end`, has read the pattern item from `p`. */
+ * classend() or charged_set_end(), which returned `end`, has read the pattern item
+ * from `p`. */
 static const char *charged_classend(lua_State *L, const char *p, const char *end) {
   charge_steps(L, 1 + (size_t)(end - p) / BYTES_PER_STEP);
   return end;
