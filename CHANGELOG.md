@@ -62,6 +62,14 @@ These inputs were accepted before and now throw when the engine is created:
   undefined`. `onSetResp` may be left out or `undefined`, but not `null`. Before,
   the script that called the missing callback got a JavaScript error message.
 
+These errors of creating an engine are different:
+
+- **Invalid `redisProps`** (#127) are rejected before the WASM binary is loaded.
+  The `TypeError` is the same as before, when it came after the loading.
+- **A WASM binary that does not compile** (#127) fails with `Failed to compile
+  redis_lua.wasm: ...`. Before, the message was `Failed to instantiate
+  redis_lua.wasm: ...`, which now means only a failed instantiation.
+
 This changes the type declarations only:
 
 - **The constructors of `LuaEngine` and `LuaWasmModule` are `private`** (#126).

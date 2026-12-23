@@ -35,7 +35,7 @@ A change to the left column is incomplete without the right one.
 | New C file | the source lists of both `wasm/build/build.sh` and `wasm/build/run-smoke-tests.sh` |
 | Compat flag or profile | the `COMPAT_*` macros in `wasm/src/runtime.c`, the same constants and the profile tables in `src/engine.ts`, the types in `src/types.ts`, the tables in `docs/compat.md`, tests for every profile |
 | Error text, code or `meta` | `docs/errors.md`, and `docs/compat.md` when it differs by version; `test/error-model.test.ts` or `test/profile-wording.test.ts` |
-| Limits, memory or stack behavior | `docs/limits.md`, `docs/limits-compat.md`, `test/limits.test.ts` or `test/vm-robustness.test.ts` |
+| Limits, memory or stack behavior | `docs/limits.md`, `test/limits.test.ts` or `test/vm-robustness.test.ts` |
 | Public API | JSDoc, `src/index.ts`, the README (guide and API table) |
 | Anything a user can notice | `CHANGELOG.md` under `[Unreleased]` |
 

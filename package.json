@@ -1,7 +1,7 @@
 {
   "name": "lua-redis-wasm",
   "version": "2.1.0",
-  "description": "WebAssembly-based Redis Lua 5.1 script engine for Node.js - Execute Redis-compatible Lua scripts without a live Redis server",
+  "description": "WebAssembly-based Redis Lua 5.1 script engine for Node.js and browsers - Execute Redis-compatible Lua scripts without a live Redis server",
   "keywords": [
     "redis",
     "lua",

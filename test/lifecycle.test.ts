@@ -109,8 +109,8 @@ test("lifecycle: load() reads and compiles a wasmPath once (path and file:// URL
 test("lifecycle: a failed compilation is not cached", async () => {
   const garbage = new Uint8Array([0xde, 0xad, 0xbe, 0xef, 0x00, 0x01, 0x02, 0x03]);
   await countingCompiles(async (compiles) => {
-    await assert.rejects(load({ wasmBytes: garbage }), /Failed to instantiate redis_lua\.wasm/);
-    await assert.rejects(load({ wasmBytes: garbage }), /Failed to instantiate redis_lua\.wasm/);
+    await assert.rejects(load({ wasmBytes: garbage }), /Failed to compile redis_lua\.wasm/);
+    await assert.rejects(load({ wasmBytes: garbage }), /Failed to compile redis_lua\.wasm/);
     assert.equal(compiles(), 2);
   });
 });

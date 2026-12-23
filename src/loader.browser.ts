@@ -74,12 +74,12 @@ function wasmSource(options: LoadOptions): WasmSource {
  *
  * @param options - Engine or standalone options with optional custom paths
  * @param hostImports - Map of host callback functions to inject
- * @returns Object containing the instantiated module and exports
+ * @returns The exports of the new instance
  */
 export async function loadModule(
   options: LoadOptions,
   hostImports: Record<string, HostImport>
-): Promise<{ module: WasmExports; exports: WasmExports }> {
+): Promise<WasmExports> {
   const moduleFactory = await loadGlueFactory(options);
   const wasmModule = await compiledModule(wasmSource(options));
   return instantiate(moduleFactory, wasmModule, hostImports);

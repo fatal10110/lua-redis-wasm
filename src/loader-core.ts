@@ -203,14 +203,14 @@ export type WasmSource =
   | WasmBytes
   | { location: string; read: () => Promise<Uint8Array> };
 
-/** Compiles `bytes`, reporting a failure the way instantiation does. */
+/** Compiles `bytes`; a failure names the file and has the original error as `cause`. */
 async function compile(bytes: WasmBytes): Promise<WebAssembly.Module> {
   try {
     // Looked up per call (not captured) so tests can count compilations.
     return await WebAssembly.compile(bytes as BufferSource);
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
-    throw new Error(`Failed to instantiate redis_lua.wasm: ${detail}`, { cause: err });
+    throw new Error(`Failed to compile redis_lua.wasm: ${detail}`, { cause: err });
   }
 }
 
@@ -281,7 +281,7 @@ export async function instantiate(
   moduleFactory: EmscriptenModuleFactory,
   wasmModule: WebAssembly.Module,
   hostImports: Record<string, HostImport>
-): Promise<{ module: WasmExports; exports: WasmExports }> {
+): Promise<WasmExports> {
   // The Emscripten glue wraps `instantiateWasm` in a promise that only ever
   // resolves (via successCallback) — it has no failure path. If instantiation
   // fails (import mismatch) the factory promise would never settle, so surface
@@ -327,6 +327,5 @@ export async function instantiate(
     }
   });
 
-  const module = await Promise.race([modulePromise, instantiationFailed]);
-  return { module, exports: module };
+  return Promise.race([modulePromise, instantiationFailed]);
 }
