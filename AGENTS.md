@@ -35,7 +35,10 @@ Application → Public API (engine.ts) → Loader (loader.ts) → Emscripten Glu
 
 ### Layer Responsibilities
 
-- **src/engine.ts** - Core API: `LuaEngine` (evaluation, compile-only check `compile()`, `reset()`/`dispose()`, static `create`/`createStandalone` convenience factories), `LuaWasmModule` (factory), `load()`, compat profile resolution, `LuaWasmEngine` (deprecated alias of `LuaEngine`, to be removed in a future major)
+- **src/engine.ts** - Core API: `LuaEngine` (evaluation, compile-only check `compile()`, `reset()`/`dispose()`, static `create`/`createStandalone` convenience factories), `LuaWasmModule` (factory), `load()` (builds the host import table), `LuaWasmEngine` (deprecated alias of `LuaEngine`, to be removed in a future major)
+- **src/compat.ts** - Compat profile tables, `compat` validation, resolution to the WASM flag bits
+- **src/host-imports.ts** - Host import guards (exceptions become return values), `redis.call` context, swappable handlers
+- **src/script-error.ts** - Error reply (`err`, `code`, `meta`) of a script that was aborted
 - **src/loader.ts** / **src/loader.browser.ts** / **src/loader-core.ts** - WASM module loading (compiled module cached per process), host import injection
 - **src/codec.ts** - Binary encoding/decoding for ABI (reply values, argument arrays)
 - **src/helpers.ts** - WASM memory operations, ABI helpers, SHA1

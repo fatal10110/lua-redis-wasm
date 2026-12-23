@@ -43,7 +43,7 @@ Go through R1-R13 one at a time, then the "What changes together" table for each
 - **Fuel (R8):** a way for a script to loop without being charged, or to catch the kill.
 - **Error origin (R6):** a script or host that can forge the new error kind with a lookalike string or table.
 - **Decoding:** lengths and counts from the wire checked against the buffer before use.
-- **Compat (R7):** the bits in `runtime.c` and `engine.ts` agree; aliased profiles still behave the same.
+- **Compat (R7):** the bits in `runtime.c` and `compat.ts` agree; aliased profiles still behave the same.
 - **State:** globals, registry entries or C statics that survive into the next `eval`, or are not cleared by `reset()`.
 - **Browser (R9):** the change was made in one loader only.
 - **Docs:** a spec, the README or the changelog that now says something false.

@@ -49,10 +49,8 @@ import type {
   ReplyValue,
   ReplyError,
   ScriptFlag,
-  ReplyErrorMeta,
   RedisHost,
   RedisCallHandler,
-  RedisCallContext,
   RedisLogHandler,
   EngineOptions,
   StandaloneOptions,
@@ -62,7 +60,6 @@ import type {
   RedisPropHandler,
   CompatProfile,
   CompatOverrides,
-  NumberArgFormat,
 } from "./types.js";
 import {
   decodePropArgs,
@@ -70,12 +67,25 @@ import {
   encodeArgArray,
   encodeRedisProps,
   ensureBuffer,
-  failureErrorReply,
   REPLY_SCRIPT_ERROR,
-  SCRIPT_ERROR_COMPILE,
-  SCRIPT_ERROR_ENGINE,
-  SCRIPT_ERROR_HANDLER,
 } from "./codec.js";
+import {
+  COMPAT_PROFILES,
+  resolveCompatFlags,
+  validateChoice,
+  validateCompat,
+} from "./compat.js";
+import {
+  idleHandlers,
+  makePropsHandler,
+  NULL_PTR_LEN,
+  withCallContext,
+  writePropImport,
+  writeReplyImport,
+  writeSha1Import,
+  writeStatusImport,
+  type MutableHandlers,
+} from "./host-imports.js";
 import {
   loadModule,
   type HostImport,
@@ -87,14 +97,13 @@ import {
   readBytes,
   alloc,
   allocAndWrite,
-  encodeReplyToPtrLen,
   writePtrLen,
   readPtrLen,
   decodeArgs,
-  computeSha1Hex,
   WasmFault,
   type PtrLen,
 } from "./helpers.js";
+import { buildScriptError } from "./script-error.js";
 
 /**
  * The `LuaEngine` constructor, for `LuaWasmModule` below. The constructor is
@@ -677,374 +686,7 @@ export class LuaEngine {
   }
 }
 
-/**
- * Builds a script-aborting error reply. The engine composes no user-facing prose:
- *
- * - Compile errors are flagged by the WASM runtime where the load fails
- *   (`SCRIPT_ERROR_COMPILE`), never from the text: `meta.kind` is `"compile"`
- *   and `err` keeps Lua's message (code `ERR`), which the host wraps in
- *   Redis's `Error compiling script (new function): ` wording (#94).
- * - Engine-originated errors (globals protection, a bad redis.call argument)
- *   are flagged by the WASM runtime (`SCRIPT_ERROR_ENGINE`), which sends their
- *   kind and name in fields of their own (`value.engine`); we forward
- *   `{ kind, name }` in `meta` and the host chooses the wording. `err` carries
- *   the bare `kind` as a machine-readable default. The message text alone never
- *   makes an engine error (#59), and the kind is never read from it (#87).
- * - An error value that Redis 6.2's error handler fails on is flagged by the
- *   WASM runtime (`SCRIPT_ERROR_HANDLER`): `err` and `line` are the handler's
- *   own, and `meta.source` names its chunk (#102).
- * - Lua runtime / redis.call errors already carry their own message (and code);
- *   they pass through untouched, with only `line`/`sha` attached for the host to
- *   decorate. A table error's `err` (`SCRIPT_ERROR_FROM_TABLE`, Redis 7 error
- *   model) is what Redis sends as-is (`-<err>`), so it has a `code` only if its
- *   first word is one (#76); any other error has code `ERR` and its whole
- *   message as `err`, as Redis prefixes `ERR ` (#83). The codec applies this.
- *
- * The line comes from the WASM error handler (`value.line`), which captures the
- * script frame at the error point — including command errors propagated out of
- * redis.call, which carry no `user_script:N:` text prefix. When the handler did
- * not run (compile errors), `value.line` is absent and the line is parsed
- * from the message's `user_script:N:` prefix, defaulting to 1.
- *
- * The script's SHA1 is computed here, for script errors only, rather than on
- * every evaluation.
- */
-function buildScriptError(
-  value: {
-    err: Buffer;
-    code?: Buffer;
-    line?: number;
-    flags?: number;
-    engine?: { kind: string; name?: string };
-  },
-  script: Buffer,
-): { err: Buffer; code?: Buffer; meta: ReplyErrorMeta } {
-  const sha = computeSha1Hex(script).toString("utf8");
-  const flags = value.flags ?? 0;
-  let line = value.line ?? 1;
-  if (value.line === undefined) {
-    const errStr = value.err.toString("utf8");
-    if (errStr.startsWith("user_script:")) {
-      const colonIdx = errStr.indexOf(":", 12); // after "user_script:"
-      if (colonIdx > 12) {
-        line = Number(errStr.substring(12, colonIdx)) || 1;
-      }
-    }
-  }
-
-  if (flags & SCRIPT_ERROR_ENGINE && value.engine) {
-    const { kind, name } = value.engine;
-    return {
-      err: Buffer.from(kind, "utf8"),
-      code: Buffer.from("ERR", "utf8"),
-      meta: name === undefined ? { kind, line, sha } : { kind, name, line, sha },
-    };
-  }
-
-  // The codec already applied the code rule (a table error keeps a propagated
-  // code such as WRONGTYPE, or none; any other error, a compile error
-  // included, has ERR).
-  let meta: ReplyErrorMeta = { line, sha };
-  if (flags & SCRIPT_ERROR_COMPILE) {
-    meta = { kind: "compile", line, sha };
-  } else if (flags & SCRIPT_ERROR_HANDLER) {
-    meta = { source: "@err_handler_def", line, sha };
-  }
-  return value.code === undefined
-    ? { err: value.err, meta }
-    : { err: value.err, code: value.code, meta };
-}
-
-/**
- * Builds the `host_redis_props` handler. The import takes only the struct-return
- * pointer and writes the encoded redisProps blob's PtrLen there. A `count == 0`
- * blob (length 4) is treated as "no props" and yields a zero PtrLen so C skips
- * application.
- *
- * @internal exported for testing.
- */
-export function makePropsHandler(
-  exports: WasmExports,
-  blob: Buffer,
-): (retPtr: number) => void {
-  const empty = blob.length <= 4; // only the u32 count, zero entries
-  return (retPtr: number): void => {
-    const ptrLen = empty
-      ? NULL_PTR_LEN
-      : { ptr: allocAndWrite(exports, blob), len: blob.length };
-    writePtrLen(exports.HEAPU8, retPtr, ptrLen);
-  };
-}
-
-// =============================================================================
-// Host import guards
-// =============================================================================
-//
-// A JS exception must never unwind out of a host import: it would tear through
-// the WASM frames of the running lua_pcall, skipping every C cleanup and leaving
-// the Lua VM corrupted. Each import therefore catches everything and reports the
-// failure through its return value, which C turns into an ordinary Lua error.
-// The one exception is a WasmFault (a throwing `_alloc`): the module is already
-// untrusted, so it propagates and the running eval marks the engine unusable.
-
-/** Rethrows a WasmFault; every other error is for the caller to report. */
-function rethrowFault(err: unknown): void {
-  if (err instanceof WasmFault) {
-    throw err;
-  }
-}
-
-const NULL_PTR_LEN: PtrLen = { ptr: 0, len: 0 };
-
-/** The message of a thrown value, without letting a hostile value throw again. */
-function errorMessage(err: unknown): string {
-  try {
-    return err instanceof Error ? String(err.message) : String(err);
-  } catch {
-    return "host callback threw";
-  }
-}
-
-/**
- * Completes a redis.call/redis.pcall import by writing the encoded reply to
- * `retPtr`. A throw anywhere (argument decoding, the host handler, encoding a
- * malformed ReplyValue, heap exhaustion) becomes an error reply carrying the
- * exception message, which C raises (call) or returns as an error table
- * (pcall). A thrown exception is a host failure, not a reply the host built,
- * so it gets the generic `ERR` code when its message has none (a returned
- * `{ err }` is passed on as is). If even that cannot be allocated, the zero
- * PtrLen makes C raise "empty reply from host" (code ERR).
- */
-function writeReplyImport(
-  exports: WasmExports,
-  retPtr: number,
-  produce: () => ReplyValue,
-): void {
-  let out: PtrLen;
-  try {
-    out = encodeReplyToPtrLen(exports, produce());
-  } catch (err) {
-    rethrowFault(err);
-    try {
-      out = encodeReplyToPtrLen(
-        exports,
-        failureErrorReply(Buffer.from(errorMessage(err), "utf8")),
-      );
-    } catch (fallbackErr) {
-      rethrowFault(fallbackErr);
-      out = NULL_PTR_LEN;
-    }
-  }
-  writePtrLen(exports.HEAPU8, retPtr, out);
-}
-
-/**
- * Completes the import behind the `{ call }` members of redisProps: the encoded
- * reply, or a zero PtrLen when the function returned `undefined` (no Lua value).
- * Any throw becomes an error reply with the bare exception message; C raises it
- * in the profile's error model, which decides whether it gets the `ERR` code. If
- * no reply can be allocated, `{0, 1}` makes C raise "host callback failed".
- */
-function writePropImport(
-  exports: WasmExports,
-  retPtr: number,
-  produce: () => ReplyValue | void,
-): void {
-  let out: PtrLen;
-  try {
-    const value = produce();
-    out = value === undefined ? NULL_PTR_LEN : encodeReplyToPtrLen(exports, value);
-  } catch (err) {
-    rethrowFault(err);
-    try {
-      out = encodeReplyToPtrLen(exports, {
-        err: Buffer.from(errorMessage(err), "utf8"),
-      });
-    } catch (fallbackErr) {
-      rethrowFault(fallbackErr);
-      out = { ptr: 0, len: 1 };
-    }
-  }
-  writePtrLen(exports.HEAPU8, retPtr, out);
-}
-
-/**
- * Completes a void host import (redis.log, redis.setresp): a zero PtrLen on
- * success; on failure `len != 0` with `ptr` holding the exception message (or 0
- * when it could not be allocated), which C raises as a Lua error (see abi.h),
- * or ignores for the setresp(2) call at the start of an eval.
- */
-function writeStatusImport(
-  exports: WasmExports,
-  retPtr: number,
-  run: () => void,
-): void {
-  let out = NULL_PTR_LEN;
-  try {
-    run();
-  } catch (err) {
-    rethrowFault(err);
-    out = { ptr: 0, len: 1 };
-    try {
-      const message = Buffer.from(errorMessage(err), "utf8");
-      if (message.length > 0) {
-        out = { ptr: allocAndWrite(exports, message), len: message.length };
-      }
-    } catch (fallbackErr) {
-      // Keep the message-less failure; C substitutes a generic one.
-      rethrowFault(fallbackErr);
-    }
-  }
-  writePtrLen(exports.HEAPU8, retPtr, out);
-}
-
-/**
- * Completes the redis.sha1hex import. On failure (heap exhaustion) the zero
- * PtrLen makes C raise "sha1hex failed" (code ERR).
- */
-function writeSha1Import(
-  exports: WasmExports,
-  retPtr: number,
-  ptr: number,
-  len: number,
-): void {
-  let out = NULL_PTR_LEN;
-  try {
-    const digest = computeSha1Hex(readBytes(exports.HEAPU8, ptr, len));
-    out = { ptr: allocAndWrite(exports, digest), len: digest.length };
-  } catch (err) {
-    rethrowFault(err);
-    // Otherwise report the zero PtrLen.
-  }
-  writePtrLen(exports.HEAPU8, retPtr, out);
-}
-
-/**
- * Runs a host handler with the RedisCallContext of the Lua call being
- * dispatched. `handler` names it in the error of a late `ctx.source` read.
- */
-function withCallContext<T>(
-  exports: WasmExports,
-  handler: string,
-  run: (ctx: RedisCallContext) => T,
-): T {
-  // source is copied lazily: for loadstring code it is the whole chunk, and
-  // most handlers never read it. The pointer is only valid during the
-  // handler, so a first read after it returns throws instead of reading
-  // memory the chunk may no longer own.
-  const sourcePtr = exports._current_call_source?.() ?? 0;
-  let source: Buffer | undefined;
-  let done = false;
-  const ctx: RedisCallContext = {
-    line: exports._current_call_line?.() ?? 0,
-    get source() {
-      if (source === undefined && done) {
-        throw new Error(`ctx.source read after the ${handler} handler returned`);
-      }
-      const heap = exports.HEAPU8;
-      return (source ??= sourcePtr
-        ? readBytes(heap, sourcePtr, heap.indexOf(0, sourcePtr) - sourcePtr)
-        : Buffer.alloc(0));
-    },
-  };
-  try {
-    return run(ctx);
-  } finally {
-    done = true;
-  }
-}
-
-/**
- * Mutable handlers that can be swapped after WASM instantiation. The WASM
- * imports built in `load()` own the memory marshalling and exception
- * containment and delegate the host-facing work to these, which may throw.
- */
-type MutableHandlers = {
-  log: (level: number, message: Buffer) => void;
-  setresp: (version: number) => void;
-  call: (args: Buffer[]) => ReplyValue;
-  pcall: (args: Buffer[]) => ReplyValue;
-  props: (retPtr: number) => void;
-  /** Calls the redisProps host function with this id (see encodeRedisProps). */
-  propCall: (id: number, args: RedisPropArg[]) => ReplyValue | void;
-  /**
-   * Set when the props import failed during `_init` / `_reset`; rethrown by
-   * create() / reset().
-   */
-  propsFault?: { error: unknown };
-};
-
-/** Handlers with no host attached: before create() and after dispose(). */
-function idleHandlers(): Omit<MutableHandlers, "propsFault"> {
-  return {
-    log: () => {},
-    setresp: () => {},
-    call: () => null,
-    pcall: () => null,
-    props: () => {},
-    propCall: () => {},
-  };
-}
-
 const DISPOSED_MESSAGE = "LuaEngine has been disposed; create a new engine";
-
-// Compatibility flag bits — must match the COMPAT_* macros in wasm/src/runtime.c.
-const COMPAT_PRINT = 0x1;
-const COMPAT_OS = 0x2;
-const COMPAT_SERVER_ALIAS = 0x4;
-const COMPAT_RESEED_RANDOM = 0x8;
-const COMPAT_TABLE_ERRORS = 0x10;
-const COMPAT_LOG_DEBUG_LEVEL = 0x20;
-const COMPAT_VALKEY_WORDING = 0x40;
-const COMPAT_SHEBANG = 0x80;
-const COMPAT_VALKEY9_SHEBANG = 0x100;
-const COMPAT_NUMBER_ARG_17G = 0x200;
-const COMPAT_NUMBER_ARG_NO_INT = 0x400;
-
-/** The bits of each `compat.numberArgFormat` value. */
-const NUMBER_ARG_FORMAT_BITS: Record<NumberArgFormat, number> = {
-  "%.17g": COMPAT_NUMBER_ARG_17G,
-  "shortest-no-int": COMPAT_NUMBER_ARG_NO_INT,
-  shortest: 0,
-};
-
-/**
- * Profile presets -> the Lua behavior flags. Mirrors the
- * Redis/Valkey version matrix (see redis-version-lua-behavior-matrix).
- */
-const COMPAT_PROFILES: Record<CompatProfile, Required<CompatOverrides>> = {
-  "redis-6.2": { print: true, os: false, serverAlias: false, reseedRandom: true, tableErrors: false, shebang: false, numberArgFormat: "%.17g" },
-  "redis-7.0": { print: false, os: false, serverAlias: false, reseedRandom: false, tableErrors: true, shebang: true, numberArgFormat: "%.17g" },
-  "redis-7.2": { print: false, os: false, serverAlias: false, reseedRandom: false, tableErrors: true, shebang: true, numberArgFormat: "shortest" },
-  "redis-7.4": { print: false, os: true, serverAlias: false, reseedRandom: false, tableErrors: true, shebang: true, numberArgFormat: "shortest" },
-  "redis-8.0": { print: false, os: true, serverAlias: false, reseedRandom: false, tableErrors: true, shebang: true, numberArgFormat: "shortest" },
-  "valkey-8.0": { print: false, os: true, serverAlias: true, reseedRandom: false, tableErrors: true, shebang: true, numberArgFormat: "shortest" },
-  "valkey-9.0": { print: false, os: true, serverAlias: true, reseedRandom: false, tableErrors: true, shebang: true, numberArgFormat: "shortest" },
-};
-
-// Default when no profile is given: preserve the historical behavior (≈ valkey-8.0).
-const COMPAT_DEFAULT: Required<CompatOverrides> = COMPAT_PROFILES["valkey-8.0"];
-
-/**
- * Error wording that differs by version but is no behavior of its own, so it
- * follows the profile only (no override): `redis.log` says "Invalid debug
- * level." up to Redis 7.2, and Valkey names `server.log()` and
- * `server.setresp()` in their arity errors and says "Command arguments must be
- * ..." for a bad `redis.call` / `redis.pcall` argument. No profile keeps the historical Redis 7.4+ wording.
- * Valkey 9.0's reading of a `#!lua` shebang line is profile-only too.
- * Only these bits are profile-only: the Redis 6.2 forms (e.g. the bad-argument
- * "@user_script: <line>: Lua redis() ..." text) follow `compat.tableErrors`,
- * so the override changes them.
- */
-const COMPAT_PROFILE_WORDING: Record<CompatProfile, number> = {
-  "redis-6.2": COMPAT_LOG_DEBUG_LEVEL,
-  "redis-7.0": COMPAT_LOG_DEBUG_LEVEL,
-  "redis-7.2": COMPAT_LOG_DEBUG_LEVEL,
-  "redis-7.4": 0,
-  "redis-8.0": 0,
-  "valkey-8.0": COMPAT_VALKEY_WORDING,
-  "valkey-9.0": COMPAT_VALKEY_WORDING | COMPAT_VALKEY9_SHEBANG,
-};
 
 /** Script flags by their bit; must match the SCRIPT_FLAG_* macros in abi.h. */
 const SCRIPT_FLAGS: ReadonlyArray<readonly [number, ScriptFlag]> = [
@@ -1057,67 +699,6 @@ const SCRIPT_FLAGS: ReadonlyArray<readonly [number, ScriptFlag]> = [
 // The other results of script_flags (SCRIPT_FLAGS_* in abi.h).
 const SCRIPT_FLAGS_NONE = -1;
 const SCRIPT_FLAGS_NO_MEMORY = -2;
-
-/** Resolve a profile + per-flag overrides to the bitmask the WASM expects. */
-function resolveCompatFlags(
-  profile?: CompatProfile,
-  overrides?: CompatOverrides,
-): number {
-  const base = profile ? COMPAT_PROFILES[profile] : COMPAT_DEFAULT;
-  // A key set to undefined is not an override: it keeps the profile's value.
-  const merged: Required<CompatOverrides> = {
-    ...base,
-    ...Object.fromEntries(
-      Object.entries(overrides ?? {}).filter(([, value]) => value !== undefined),
-    ),
-  };
-  return (
-    (merged.print ? COMPAT_PRINT : 0) |
-    (merged.os ? COMPAT_OS : 0) |
-    (merged.serverAlias ? COMPAT_SERVER_ALIAS : 0) |
-    (merged.reseedRandom ? COMPAT_RESEED_RANDOM : 0) |
-    (merged.tableErrors ? COMPAT_TABLE_ERRORS : 0) |
-    (merged.shebang ? COMPAT_SHEBANG : 0) |
-    NUMBER_ARG_FORMAT_BITS[merged.numberArgFormat] |
-    (profile ? COMPAT_PROFILE_WORDING[profile] : 0)
-  );
-}
-
-/** Rejects a value that is set but is no key of `known`. */
-function validateChoice(name: string, value: unknown, known: object): void {
-  if (value !== undefined && !Object.hasOwn(known, value as PropertyKey)) {
-    const choices = Object.keys(known).map((choice) => `"${choice}"`);
-    throw new RangeError(
-      `${name} must be one of ${choices.join(", ")}, got ${String(value)}`,
-    );
-  }
-}
-
-/** The on/off `compat` keys: all but the `numberArgFormat` choice. */
-const COMPAT_BOOLEAN_KEYS = (
-  Object.keys(COMPAT_DEFAULT) as Array<keyof CompatOverrides>
-).filter((key) => key !== "numberArgFormat");
-
-/**
- * Rejects override values that would silently select something else: an unknown
- * `numberArgFormat` ("shortest"), or a flag that is not a boolean (its
- * truthiness, so "false" would turn it on).
- */
-function validateCompat(compat: CompatOverrides | undefined): void {
-  validateChoice(
-    "compat.numberArgFormat",
-    compat?.numberArgFormat,
-    NUMBER_ARG_FORMAT_BITS,
-  );
-  for (const key of COMPAT_BOOLEAN_KEYS) {
-    const value = compat?.[key];
-    if (value !== undefined && typeof value !== "boolean") {
-      throw new RangeError(
-        `compat.${key} must be a boolean, got ${String(value)}`,
-      );
-    }
-  }
-}
 
 const LIMIT_NAMES = ["maxFuel", "maxReplyBytes", "maxArgBytes"] as const;
 const U32_MAX = 0xffff_ffff;
@@ -1421,8 +1002,9 @@ export async function load(options: LoadOptions = {}): Promise<LuaWasmModule> {
   let exports: WasmExports;
 
   // Imports captured by WASM at instantiation. They delegate to the swappable
-  // handlers and never throw (see "Host import guards"). Every PtrLen-returning
-  // import receives the struct-return pointer as its first argument.
+  // handlers and never throw (see "Host import guards" in host-imports.ts).
+  // Every PtrLen-returning import receives the struct-return pointer as its
+  // first argument.
   const hostImports: Record<string, HostImport> = {
     host_redis_log: (retPtr: number, level: number, ptr: number, len: number) =>
       writeStatusImport(exports, retPtr, () =>
