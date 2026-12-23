@@ -2,18 +2,16 @@
  *
  * The vendored lua_cmsgpack.c (vendor/valkey/deps/lua/src, not modified here)
  * grows its pack buffer through the raw Lua allocator obtained from
- * lua_getallocf() and never checks for NULL. Redis gets away with that because
- * its allocator (zmalloc) aborts on OOM; this module is linked with
- * -sABORTING_MALLOC=0 so that Lua itself sees NULL and raises "not enough
- * memory", which would let cmsgpack.pack() write through a NULL buffer and
- * silently corrupt the heap.
+ * lua_getallocf() and never checks for NULL. In a server a write through that
+ * NULL crashes the process. Here address 0 is ordinary memory, and the module is
+ * linked with -sABORTING_MALLOC=0 so that Lua itself sees NULL and raises "not
+ * enough memory", so cmsgpack.pack() would silently corrupt the heap.
  *
  * So compile cmsgpack against a lua_getallocf() that hands out a wrapper. The
  * differences:
  *
  * - A request that fails raises Lua's memory error ("not enough memory") on
- *   the thread running cmsgpack, like a failed Lua allocation, instead of
- *   aborting the module as Redis does (#117).
+ *   the thread running cmsgpack, like a failed Lua allocation (#117).
  *
  * - An error that unwinds cmsgpack.pack (this memory error, or one Lua raises
  *   while pack builds its result) skips mp_buf_free(). The buffer is tracked,

@@ -56,10 +56,9 @@ All limits are enforced by the WASM runtime.
   per engine.
 - A script that exhausts the heap fails with an ordinary `not enough memory`
   error and the engine stays usable; this includes `cjson.encode` of a value
-  that expands into a document too large for the heap, and `cmsgpack.pack`
-  (Redis aborts the server there). `cmsgpack.pack` builds each
-  argument in a buffer of up to twice its packed size, and Lua then copies it
-  into the result.
+  that expands into a document too large for the heap, and `cmsgpack.pack`,
+  which builds each argument in a buffer of up to twice its packed size before
+  Lua copies it into the result.
 - Because Lua 5.1 has no emergency garbage collection, the engine runs a full
   collection after any evaluation that leaves more than 16 MiB of Lua memory in
   use, so a heavy script's garbage (whether it succeeded, failed, or caught and
