@@ -1,7 +1,7 @@
 /**
  * EngineLimits: maxReplyBytes (enforced while the reply is encoded),
- * maxArgBytes, maxFuel for pattern matching, and limit validation. All limits
- * are enforced by the WASM runtime.
+ * maxArgBytes, maxFuel for pattern matching and string.find, and limit
+ * validation. All limits are enforced by the WASM runtime.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -269,6 +269,74 @@ return {
   (select(2, s:gsub('(.-)\\n', '%1;'))), (select(2, s:gsub('%b()', ''))),
 }`);
   assert.deepEqual(reply, [220000, 20000, 1099999, 1100000, 200000, 320000, 20000, 20000]);
+});
+
+// =============================================================================
+// maxFuel: plain string.find (#145)
+// =============================================================================
+
+// Compares 1e10 bytes.
+const SLOW_FIND = "string.rep('a', 200000), string.rep('a', 100000) .. 'b'";
+
+for (const profile of PROFILES) {
+  test(`maxFuel (${profile ?? "default"}): a slow plain string.find is killed`, FUEL_TIMEOUT, async () => {
+    const engine = await LuaEngine.createStandalone({ profile });
+    // Plain on request, and because the pattern has no special characters.
+    assertFuelKill(engine.eval(`local x = 1\nreturn string.find(${SLOW_FIND}, 1, true)`), 2);
+    assertFuelKill(engine.eval(`local x = 1\nreturn string.find(${SLOW_FIND})`), 2);
+    assert.equal(engine.eval("return 1 + 1"), 2);
+  });
+}
+
+test("maxFuel: each part of a plain string.find is charged", FUEL_TIMEOUT, async () => {
+  // 100,000 instructions are 1,000,000 steps. In each script one kind of work
+  // alone spends them, and the rest is far below.
+  const engine = await engineWith({ maxFuel: 100_000 });
+  const killed = {
+    "places where the first character is": "return string.find(string.rep('a', 1.1e6), 'ab', 1, true)",
+    "bytes that are equal": "return string.find(string.rep('a', 1e6 + 11), string.rep('a', 1e6) .. 'b', 1, true)",
+    "bytes passed over, no match": "local s = string.rep('a', 1e6)\nfor i = 1, 12 do string.find(s, 'b', 1, true) end",
+    "bytes passed over, match":
+      "local s = string.rep('a', 1e6) .. 'b'\nfor i = 1, 12 do string.find(s, 'b', 1, true) end",
+    "bytes that are equal, match": "local s = string.rep('a', 1e6)\nfor i = 1, 12 do string.find(s, s, 1, true) end",
+    // Without plain = true the pattern is first read for special characters.
+    "pattern without special characters": "local p = string.rep('a', 1e6)\nfor i = 1, 12 do string.find('', p) end",
+    "pattern with one at the end": "local p = string.rep('a', 1e6) .. '%a'\nfor i = 1, 12 do string.find('', p) end",
+  };
+  for (const [name, script] of Object.entries(killed)) {
+    const reply = engine.eval(script);
+    assert.ok(reply && typeof reply === "object" && "err" in reply, `${name}: ${String(reply)}`);
+    assertErr(reply, FUEL_KILL);
+    assertUsable(engine);
+  }
+  // The second script with fewer places to compare.
+  const few = "return string.find(string.rep('a', 1e6 + 3), string.rep('a', 1e6) .. 'b', 1, true)";
+  assert.equal(engine.eval(few), null);
+});
+
+test("maxFuel: a script cannot catch the kill of a plain string.find", FUEL_TIMEOUT, async () => {
+  const engine = await engineWith({ maxFuel: 100_000 });
+  for (const script of [
+    `pcall(string.find, ${SLOW_FIND}) return 'returned normally'`,
+    `while true do pcall(string.find, ${SLOW_FIND}) end`,
+    `return coroutine.wrap(function() return string.find(${SLOW_FIND}) end)()`,
+  ]) {
+    assertFuelKill(engine.eval(script), 1);
+    assertUsable(engine);
+  }
+});
+
+test("maxFuel: ordinary plain searches over 1 MB cost little", FUEL_TIMEOUT, async () => {
+  // Six searches in 2% of the default budget. The last one would cost all of it
+  // if each place were charged for the whole length of the searched string.
+  const engine = await engineWith({ maxFuel: 200_000 });
+  const reply = engine.eval(`local s = string.rep('The quick brown fox, id=42; jumps over the lazy dog.\\n', 20000)
+return {
+  #s, s:find('nothing like this', 1, true) or 0, s:find('the lazy cat', 1, true) or 0,
+  s:find('d', #s - 5, true) or 0, (s .. 'end'):find('end', 1, true), (s:find(s, 1, true)),
+  s:find(string.rep('o', 10000), 1, true) or 0,
+}`);
+  assert.deepEqual(reply, [1060000, 0, 0, 1059996, 1060001, 1, 0]);
 });
 
 // =============================================================================

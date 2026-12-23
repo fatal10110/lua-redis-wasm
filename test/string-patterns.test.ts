@@ -1,7 +1,7 @@
 /**
- * Pattern matching through lua_string_checked.c, which charges the matcher to
- * maxFuel (#116; the charges are tested in limits.test.ts): results and error
- * messages stay those of the server.
+ * Pattern matching and plain string.find through lua_string_checked.c, which
+ * charges them to maxFuel (#116, #145; the charges are tested in
+ * limits.test.ts): results and error messages stay those of the server.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -161,5 +161,88 @@ for (const profile of PROFILES) {
     const reply = (await LuaEngine.createStandalone({ profile })).eval(SCRIPT);
     assert.ok(Array.isArray(reply), `expected an array, got ${JSON.stringify(reply)}`);
     assert.deepEqual(reply.map(String), REPLY);
+  });
+}
+
+// The replies are those of the same seven servers, which all answer the same.
+const PLAIN_SCRIPT = `local out = {}
+local function show(...)
+  local t = {}
+  for i = 1, select('#', ...) do t[i] = tostring((select(i, ...))) end
+  return table.concat(t, '|')
+end
+local function add(...) out[#out + 1] = show(pcall(string.find, ...)) end
+add('hello world', 'o w', 1, true)
+add('hello world', 'o w')
+add('a.b', '.', 1, true)
+add('a', '[', 1, true)
+add('hello', 'l', -2, true)
+add('hello', 'lo', -1, true)
+add('abc', '', 1, true)
+add('abc', '', 10, true)
+add('', '', 1, true)
+add('', 'a', 1, true)
+add('abc', 'abcd', 1, true)
+add('abc', 'c', 3, true)
+add('abc', 'abc', 2, true)
+add('a\\0b\\0c', '\\0c', 1, true)
+add('a\\0b\\255\\254', '\\255\\254', 1, true)
+add('aaaaaaaaaaaaaaab', 'aaaaaaaab', 1, true)
+add('aaaaaaaaaaaaaaab', 'aaaaaaaac', 1, true)
+add(string.rep('ab', 5000) .. 'b', 'abb', 1, true)
+add('x', nil, 1, true)
+add('x', {}, 1, true)
+
+-- 2000 random searches in strings of few different bytes, so that most partial
+-- matches are long: a digest of all results.
+local seed = 145
+local function random(n)
+  seed = (seed * 1103515245 + 12345) % 2147483648
+  return math.floor(seed / 65536) % n
+end
+local function bytes(n, kinds)
+  local t = {}
+  for i = 1, n do t[i] = random(12) == 0 and string.char(random(kinds) * 85) or 'a' end
+  return table.concat(t)
+end
+local digest = ''
+for i = 1, 2000 do
+  local s = bytes(random(200), 4)
+  local from = random(#s + 1)
+  local p = random(2) == 0 and bytes(random(40), 4) or s:sub(from + 1, from + random(40))
+  digest = redis.sha1hex(digest .. show(s:find(p, random(20) - 9, true)) .. show(s:find(p, 1, true)))
+end
+out[#out + 1] = digest
+return out
+`;
+const PLAIN_REPLY = [
+  "true|5|7",
+  "true|5|7",
+  "true|2|2",
+  "true|nil",
+  "true|4|4",
+  "true|nil",
+  "true|1|0",
+  "true|4|3",
+  "true|1|0",
+  "true|nil",
+  "true|nil",
+  "true|3|3",
+  "true|nil",
+  "true|4|5",
+  "true|4|5",
+  "true|8|16",
+  "true|nil",
+  "true|9999|10001",
+  "false|bad argument #2 to '?' (string expected, got nil)",
+  "false|bad argument #2 to '?' (string expected, got table)",
+  "2a87a12490f67c0b391293b984047053d73938af",
+];
+
+for (const profile of PROFILES) {
+  test(`plain string.find (${profile ?? "default"}): results and errors are the server's`, async () => {
+    const reply = (await LuaEngine.createStandalone({ profile })).eval(PLAIN_SCRIPT);
+    assert.ok(Array.isArray(reply), `expected an array, got ${JSON.stringify(reply)}`);
+    assert.deepEqual(reply.map(String), PLAIN_REPLY);
   });
 }

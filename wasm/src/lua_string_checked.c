@@ -1,4 +1,5 @@
-/* Lua's string library with the pattern matcher charged to the fuel budget.
+/* Lua's string library with pattern matching and string.find charged to the fuel
+ * budget.
  *
  * The matcher of the vendored lstrlib.c (vendor/valkey/deps/lua/src, not
  * modified here) backtracks without a bound: a pattern such as 'a*a*a*b' takes
@@ -13,7 +14,8 @@
  * messages are too. string.find, match, gmatch, gfind and gsub all go through it.
  *
  * A plain string.find (no special characters, or plain = true) does not use the
- * matcher and is not charged, like other C functions (see docs/limits.md). */
+ * matcher but lmemfind, which can take the product of the two lengths (#145). It
+ * is replaced by charged_lmemfind below. */
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -29,7 +31,8 @@
 #define STEPS_PER_INSTRUCTION 10
 #define STEPS_PER_CHARGE (FUEL_HOOK_STEP * STEPS_PER_INSTRUCTION)
 
-/* Bytes of a [set] or of a compared capture that count as one step. */
+/* Bytes of a [set], of a compared capture or of a plain search that count as one
+ * step. */
 #define BYTES_PER_STEP 8
 
 /* Steps not charged yet. Kept from one call to the next, so that many short
@@ -79,12 +82,71 @@ static void charge_match_capture(lua_State *L, ptrdiff_t len, ptrdiff_t rest) {
   }
 }
 
+/* The length of the common start of `a` and `b`, which both have `len` bytes. */
+static size_t common_prefix(const char *a, const char *b, size_t len) {
+  size_t i = 0;
+  for (; len - i >= sizeof(uint64_t); i += sizeof(uint64_t)) {
+    uint64_t x, y;
+    memcpy(&x, a + i, sizeof(x));
+    memcpy(&y, b + i, sizeof(y));
+    if (x != y) {
+      break;
+    }
+  }
+  while (i < len && a[i] == b[i]) {
+    i++;
+  }
+  return i;
+}
+
+/* lmemfind() of lstrlib.c, charged for the bytes it really looks at: how far a
+ * comparison gets is known only once it is made, and memcmp does not tell. So
+ * this is a copy of that function with memcmp replaced and the charges added: the
+ * bytes passed over in search of the first character of `s2`, and one step plus
+ * the bytes that were equal for each place where it was found. */
+static const char *charged_lmemfind(lua_State *L, const char *s1, size_t l1, const char *s2,
+                                    size_t l2) {
+  if (l2 == 0) {
+    return s1;
+  }
+  if (l2 > l1) {
+    return NULL;
+  }
+  l2--;
+  l1 -= l2; /* the places where s2 can start */
+  while (l1 > 0) {
+    const char *found = memchr(s1, *s2, l1);
+    if (found == NULL) {
+      charge_steps(L, l1 / BYTES_PER_STEP);
+      return NULL;
+    }
+    size_t equal = common_prefix(found + 1, s2 + 1, l2);
+    charge_steps(L, 1 + ((size_t)(found - s1) + equal) / BYTES_PER_STEP);
+    if (equal == l2) {
+      return found;
+    }
+    l1 -= (size_t)(found + 1 - s1);
+    s1 = found + 1;
+  }
+  return NULL;
+}
+
+/* strpbrk(), which string.find calls without plain = true to look for special
+ * characters in the pattern, charged for the bytes it reads. */
+static const char *charged_strpbrk(lua_State *L, const char *p, const char *set) {
+  size_t len = strcspn(p, set);
+  charge_steps(L, len / BYTES_PER_STEP);
+  return p[len] != '\0' ? p + len : NULL;
+}
+
 /* A macro named like a function also expands where the function is declared or
  * defined. There its last argument is a parameter declaration, which starts with
- * `const` or `int`, and in a call it is an expression. HOOKED(name, DECL_##last)
- * expands to name_DECLARED in the first case and to name_CALLED in the second. */
+ * `const`, `int` or `size_t`, and in a call it is an expression.
+ * HOOKED(name, DECL_##last) expands to name_DECLARED in the first case and to
+ * name_CALLED in the second. */
 #define DECL_const ~, _DECLARED,
 #define DECL_int ~, _DECLARED,
+#define DECL_size_t ~, _DECLARED,
 #define SECOND(first, second, ...) second
 #define KIND(...) SECOND(__VA_ARGS__, _CALLED, ~)
 #define JOIN(name, kind) name##kind
@@ -128,5 +190,15 @@ static void charge_match_capture(lua_State *L, ptrdiff_t len, ptrdiff_t rest) {
 #define add_s_DECLARED(ms, b, s, e) add_s(ms, b, s, e)
 #define add_s_CALLED(ms, b, s, e) \
   (charge_steps((ms)->L, lua_objlen((ms)->L, 3)), add_s(ms, b, s, e))
+
+/* Its one caller, str_find_aux, has a lua_State *L. The vendored function stays
+ * without a caller. */
+#define lmemfind(s1, l1, s2, l2) HOOKED(lmemfind, DECL_##l2)(s1, l1, s2, l2)
+#define lmemfind_DECLARED(s1, l1, s2, l2) __attribute__((unused)) lmemfind(s1, l1, s2, l2)
+#define lmemfind_CALLED(s1, l1, s2, l2) charged_lmemfind(L, s1, l1, s2, l2)
+
+/* Called in str_find_aux only. */
+#undef strpbrk
+#define strpbrk(p, set) charged_strpbrk(L, p, set)
 
 #include "lstrlib.c"

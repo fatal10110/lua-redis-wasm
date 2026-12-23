@@ -174,10 +174,14 @@ This changes the speed only:
   could block the thread for minutes or longer, whatever `maxFuel` was; now it is
   killed. `string.find` with a pattern, `match`, `gmatch` and `gsub` cost about
   0.1 to 1.5 instructions per byte for ordinary patterns; raise `maxFuel` if a script
-  runs them over many megabytes. Results and error messages do not change. A plain
-  `string.find` and other C functions are still not charged:
+  runs them over many megabytes. Results and error messages do not change. Other C
+  functions are still not charged:
   [docs/limits.md](docs/limits.md#limit-wall-clock-time) shows how to enforce a
   deadline with a `Worker`.
+- **A plain `string.find` costs fuel** (#145). Its time can grow with the product
+  of the two lengths: looking for 200,000 bytes in 400,000 blocked the thread for
+  18 seconds, whatever `maxFuel` was; now it is killed. An ordinary search costs
+  about 0.01 to 0.1 instructions per byte. Results do not change.
 
 ## [2.1.0] - 2026-09-27
 
