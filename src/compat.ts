@@ -11,7 +11,8 @@ import type {
   NumberArgFormat,
 } from "./types.js";
 
-// Compatibility flag bits — must match the COMPAT_* macros in wasm/src/runtime.c.
+// Compatibility flag bits — must match the COMPAT_* macros in wasm/src/runtime.c
+// (checked by test/shared-constants.test.ts).
 const COMPAT_PRINT = 0x1;
 const COMPAT_OS = 0x2;
 const COMPAT_SERVER_ALIAS = 0x4;
