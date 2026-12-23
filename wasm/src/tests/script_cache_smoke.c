@@ -71,24 +71,35 @@ static void expect_length(size_t len, char id) {
   free(script);
 }
 
+/* Appends format, with i for its %d if it has one, to the `*len` bytes of script,
+ * which has room for `cap`. Checks the size before it writes. */
+static void append(char *script, size_t cap, size_t *len, const char *format, int i) {
+  char piece[64];
+  int size = snprintf(piece, sizeof(piece), format, i);
+  assert(size > 0 && (size_t)size < sizeof(piece));
+  assert(*len < cap && (size_t)size < cap - *len);
+  memcpy(script + *len, piece, (size_t)size + 1);
+  *len += (size_t)size;
+}
+
 /* Scripts whose functions take much more memory than their bytecode, each in its
  * own way; the caller frees them. All return an integer. */
 #define SHAPES 5
 static char *shape(int kind) {
   size_t cap = 512 * 1024;
+  size_t len = 0;
   char *script = malloc(cap);
   assert(script);
-  size_t len = (size_t)snprintf(script, cap, "local up = 1 local t = {} ");
+  append(script, cap, &len, "local up = 1 local t = {} ", 0);
   for (int i = 0; i < 3000; i++) {
     const char *format = kind == 0   ? "t[%d] = function() return nil, true, false end "
                          : kind == 1 ? "t.k%d = 1 "
                          : kind == 2 ? "t[1] = %d.5 "
                          : kind == 3 ? "do local v%d = up end "
                                      : "t[1] = function() local a%d = up return a end ";
-    len += (size_t)snprintf(script + len, cap - len, format, i);
+    append(script, cap, &len, format, i);
   }
-  len += (size_t)snprintf(script + len, cap - len, "return 1");
-  assert(len < cap);
+  append(script, cap, &len, "return 1", 0);
   return script;
 }
 
