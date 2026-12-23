@@ -142,9 +142,9 @@ Things to know:
 - `args` are `Buffer`s; `args[0]` is the command name. Lua numbers arrive
   formatted as the [profile](#pick-a-redisvalkey-compatibility-profile)'s version
   formats them (by default `1e15` → `"1000000000000000"`).
-- Return a [reply value](#reply-values): `null`, a number, a `Buffer`,
+- Return a [reply value](#reply-values): `null`, an integer, a `Buffer`,
   `{ ok }` for a status reply, `{ err }` for an error, an array, or a RESP3
-  type.
+  type. Callbacks are synchronous: a Promise is an error.
 - A thrown exception becomes an error reply. If its message does not start with
   an uppercase error code, `ERR` is added (`throw new Error("oops")` →
   `ERR oops`). To choose the code, throw `new Error("WRONGTYPE ...")` or return
@@ -296,6 +296,8 @@ const engine = await LuaEngine.create({ host, profile: "redis-7.2" });
 | `redis-7.4`, `redis-8.0` | no | yes | no | `{err=...}` tables | one sequence across scripts | `0.1` |
 | `valkey-8.0`, `valkey-9.0` | no | yes | yes | `{err=...}` tables | one sequence across scripts | `0.1` |
 | none (default) | no | yes | yes | `{err=...}` tables | one sequence across scripts | `0.1` |
+
+An unknown `profile` throws a `RangeError`.
 
 Profiles also pick each version's wording for a few error messages. To change
 a single behavior, add `compat` on top of the profile:

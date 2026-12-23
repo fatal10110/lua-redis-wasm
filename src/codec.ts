@@ -259,15 +259,26 @@ export function ensureBuffer(value: unknown, label: string): Buffer {
   throw new TypeError(`${label} must be a Buffer, Uint8Array, or string`);
 }
 
+const INT64_MIN = -(2n ** 63n);
+const INT64_MAX = 2n ** 63n - 1n;
+
 /**
  * Writes a number or bigint as a little-endian 64-bit signed integer.
  *
  * @param value - The integer value to encode
  * @returns 8-byte Buffer containing the int64le representation
+ * @throws RangeError if value is not an integer in the int64 range
  */
 function writeInt64LE(value: number | bigint): Buffer {
+  const big =
+    typeof value === "bigint" ? value : Number.isInteger(value) ? BigInt(value) : null;
+  if (big === null || big < INT64_MIN || big > INT64_MAX) {
+    throw new RangeError(
+      "number reply must be an integer in the signed 64-bit range; " +
+        "return any other number as a Buffer or { double }",
+    );
+  }
   const buf = Buffer.alloc(8);
-  const big = typeof value === "bigint" ? value : BigInt(value);
   buf.writeBigInt64LE(big, 0);
   return buf;
 }
@@ -294,6 +305,8 @@ function header(type: number, countOrLen: number): Buffer {
  *
  * @param value - The value to encode
  * @returns Buffer containing the encoded wire format
+ * @throws RangeError if a number is not an integer in the signed 64-bit range
+ * @throws TypeError if value is not a ReplyValue, e.g. a Promise
  *
  * @example
  * ```typescript
@@ -388,6 +401,13 @@ export function encodeReplyValue(value: ReplyValue): Buffer {
     }
   }
 
+  // An async callback returns a Promise, which can never be awaited here.
+  if (typeof (value as { then?: unknown }).then === "function") {
+    throw new TypeError(
+      "reply must not be a Promise: host callbacks are synchronous",
+    );
+  }
+
   // Default: treat as bulk string
   const payload = ensureBuffer(value, "bulk reply");
   return Buffer.concat([header(REPLY_BULK, payload.length), payload]);
@@ -446,18 +466,27 @@ export function decodeReply(
   }
 
   if (type === REPLY_BULK) {
+    if (cursor + countOrLen > buffer.length) {
+      throw new Error("ERR reply decoding failed");
+    }
     const payload = buffer.subarray(cursor, cursor + countOrLen);
     cursor += countOrLen;
     return { value: Buffer.from(payload), offset: cursor };
   }
 
   if (type === REPLY_STATUS) {
+    if (cursor + countOrLen > buffer.length) {
+      throw new Error("ERR reply decoding failed");
+    }
     const payload = buffer.subarray(cursor, cursor + countOrLen);
     cursor += countOrLen;
     return { value: { ok: Buffer.from(payload) }, offset: cursor };
   }
 
   if (type === REPLY_ERROR) {
+    if (cursor + countOrLen > buffer.length) {
+      throw new Error("ERR reply decoding failed");
+    }
     const payload = buffer.subarray(cursor, cursor + countOrLen);
     cursor += countOrLen;
     return { value: splitErrorPayload(payload), offset: cursor };

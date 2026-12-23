@@ -32,6 +32,12 @@ export type RedisHost = {
 };
 ```
 
+`LuaEngine.create` and `module.create` check the host first: they throw a
+`TypeError` that names the problem when it is missing, when `redisCall`,
+`redisPcall` or `log` is not a function, or when `onSetResp` is set and is not
+one (`host.redisPcall must be a function, got undefined`). The module is not used
+up by that, so `create` can be called again.
+
 The host reply ABI supports RESP2 replies plus RESP3 booleans, doubles, maps,
 sets, big numbers, and verbatim strings. Push replies are not representable.
 
@@ -118,6 +124,9 @@ A host callback never breaks the engine:
   becomes an error reply carrying the exception message (with `ERR` added as
   described above): `redis.call` raises it, `redis.pcall` returns it as an
   error table.
+- A Promise is a malformed reply too, so `redisCall` and `redisPcall` cannot be
+  `async`: `reply must not be a Promise: host callbacks are synchronous`. What
+  `log` and `onSetResp` return is ignored.
 - A throw from `log` or `onSetResp` is raised in the script as an ordinary Lua
   error with the exception message (a script can catch it with `pcall`); this
   differs from Redis, where `redis.log` cannot fail. It is raised like a
@@ -296,6 +305,12 @@ export type ReplyValue =
   | { set: ReplyValue[] }
   | ReplyValue[];
 ```
+
+A `number` or `bigint` is an integer reply, so it must be an integer in the signed
+64-bit range. Return any other number (`1.5`, `NaN`, `Infinity`, `1e300`) as a
+`Buffer` with its text, as Redis's `INCRBYFLOAT` does, or as `{ double }`.
+Otherwise the reply is malformed: `number reply must be an integer in the signed
+64-bit range; return any other number as a Buffer or { double }`.
 
 On decode, an error payload of the form `CODE message` is split into `err` (the
 message) and `code` (the leading `[A-Z][A-Z0-9]*` token, when present). On

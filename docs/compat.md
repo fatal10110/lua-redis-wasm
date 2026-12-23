@@ -48,6 +48,11 @@ module as a bitmask (`set_compat`):
 | `%.17g` number arguments (`numberArgFormat: "%.17g"`) | `0x200` | on | `redis-7.0` only | off | off | off |
 | shortest number arguments, integers too (`numberArgFormat: "shortest-no-int"`) | `0x400` | off | off | off | off | off |
 
+`load()`, and so `LuaEngine.create` and `LuaEngine.createStandalone`, throw a
+`RangeError` for an unknown `profile`, a flag that is not a boolean and an unknown
+`numberArgFormat`. `undefined` means "not set": `profile: undefined` is no profile,
+and a `compat` key set to `undefined` keeps the profile's value.
+
 Profiles in the same column behave identically, except that `redis-7.0` formats
 number arguments differently from `redis-7.2` (see
 [Number arguments](#number-arguments)) and `valkey-9.0` reads a shebang line
