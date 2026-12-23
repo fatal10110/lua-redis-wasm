@@ -32,7 +32,9 @@ test("return: function, coroutine and userdata reply nil", async () => {
   assert.equal(engine.eval("return tostring"), null); // C function
   assert.equal(engine.eval("return coroutine.create(function() end)"), null);
   // cjson.null is a light userdata.
-  assert.equal(engine.eval("return type(cjson.null)").toString(), "userdata");
+  const nullType = engine.eval("return type(cjson.null)");
+  assert.ok(Buffer.isBuffer(nullType));
+  assert.equal(nullType.toString(), "userdata");
   assert.equal(engine.eval("return cjson.null"), null);
 });
 
