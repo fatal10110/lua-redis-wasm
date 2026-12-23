@@ -6,7 +6,8 @@ section.
 
 ## Configurable limits
 
-Pass `limits` to `LuaEngine.create` / `LuaEngine.createStandalone` / `load()`.
+Pass `limits` to `LuaEngine.create` / `LuaEngine.createStandalone` (or to the
+deprecated `load()`).
 All limits are enforced by the WASM runtime.
 
 | Limit | Default | Meaning | On overflow |
@@ -15,9 +16,10 @@ All limits are enforced by the WASM runtime.
 | `maxReplyBytes` | no limit | Size of the encoded script reply | `ERR reply exceeds configured limit` |
 | `maxArgBytes` | no limit | Size of the encoded KEYS + ARGV array | `ERR KEYS/ARGV exceeds configured limit` |
 
-- Each limit must be a non-negative integer: `load()` throws a `RangeError` for
-  negative, fractional, non-finite or non-numeric values (so e.g. `0.5` cannot
-  silently mean "no limit"). Values above 2^32 - 1 are capped to it.
+- Each limit must be a non-negative integer: creating an engine throws a
+  `RangeError` for negative, fractional, non-finite or non-numeric values (so
+  e.g. `0.5` cannot silently mean "no limit"). Values above 2^32 - 1 are capped
+  to it.
 - `0` or unset means no limit for `maxReplyBytes` and `maxArgBytes`. For
   `maxFuel` it means the default budget: the fuel limit cannot be turned off,
   only raised (up to 2^32 - 1 instructions).

@@ -405,28 +405,38 @@ them after `eval` returns. If `reset()` cannot build the new VM (out of memory),
 it throws, and every `eval` replies `ERR Lua VM not initialized` until a later
 `reset()` succeeds.
 
-### Load the WASM module yourself
+### Use other WASM files
 
-`LuaEngine.create(options)` is `load(options)` followed by
-`module.create(options.host)`. Split the two steps to load asynchronously once
-and create the engine synchronously later:
+By default an engine runs the `redis_lua.wasm` and `redis_lua.mjs` files bundled
+with the package. `LuaEngine.create` and `LuaEngine.createStandalone` take three
+options to replace them:
 
-```typescript
-import { load } from "lua-redis-wasm";
+- `wasmPath` points at another `redis_lua.wasm`: a file path or `file://` URL in
+  Node, a URL in the browser.
+- `wasmBytes` passes the binary directly (`Uint8Array` or `ArrayBuffer`).
+- `modulePath` points at the matching `redis_lua.mjs` glue.
 
-const module = await load({ limits: { maxFuel: 10_000_000 } });
-const engine = module.create(host); // or module.createStandalone()
-```
+Use binaries built from the same release as the package.
+`LuaEngine.defaultWasmPath()` and `LuaEngine.defaultModulePath()` return the
+location of the bundled files, for example to copy or serve them.
 
-- A module creates exactly one engine; call `load()` again for another one.
-  Engines never share state.
-- The compiled WebAssembly code is cached for the process, so only the first
-  `load()` reads and compiles the binary.
-- `wasmPath` points at another `redis_lua.wasm` (a file path or `file://` URL
-  in Node, a URL in the browser); `wasmBytes` passes the binary directly
-  (`Uint8Array` or `ArrayBuffer`); `modulePath` points at the matching
-  `redis_lua.mjs` glue. Use binaries built from the same release as the
-  package.
+The compiled WebAssembly code is cached for the process, so only the first
+engine that uses a binary reads and compiles it. Engines never share state.
+
+### Replace `load()` (deprecated)
+
+`load()` and the `LuaWasmModule` it returns are deprecated and will be removed in
+a future major version. They still work as before, but a module creates exactly
+one engine, so `load()` prepares nothing that a second engine could reuse. Where
+you awaited `load()` early to create the engine synchronously later, await the
+engine itself early. The options are the same:
+
+| Deprecated | Use instead |
+|---|---|
+| `(await load(options)).create(host)` | `await LuaEngine.create({ ...options, host })` |
+| `(await load(options)).createStandalone()` | `await LuaEngine.createStandalone(options)` |
+| `LuaWasmModule.defaultWasmPath()` | `LuaEngine.defaultWasmPath()` |
+| `LuaWasmModule.defaultModulePath()` | `LuaEngine.defaultModulePath()` |
 
 ### Use in the browser
 
@@ -541,11 +551,11 @@ function describe(reply: ReplyValue): string {
 | `engine.dispose()` | Release the engine. |
 | `engine.getLimits()` | The limits the engine was created with. |
 | `LuaEngine.defaultWasmPath()`, `LuaEngine.defaultModulePath()` | Location of the bundled `redis_lua.wasm` / `redis_lua.mjs`. |
-| `load(options?)` | Load the module; returns a `LuaWasmModule` with `create(host)` and `createStandalone()`. |
-| `LuaWasmModule` | What `load()` returns: `create(host)` / `createStandalone()` make its one engine; static `defaultWasmPath()` / `defaultModulePath()`. |
 | `WasmFault` | Error class for a fault inside the WebAssembly module. |
 | `encodeReply(value)`, `decodeReplyBuffer(buffer)`, `encodeArgs(args)` | Low-level helpers for the [binary ABI](docs/abi.md) encoding of replies and argument arrays. Most applications don't need them. |
 | `LuaWasmEngine` | Deprecated alias of `LuaEngine`; use `LuaEngine` instead. |
+| `load(options?)` | Deprecated; use `LuaEngine.create` or `LuaEngine.createStandalone` ([how to replace it](#replace-load-deprecated)). Loads the module; returns a `LuaWasmModule`. |
+| `LuaWasmModule` | Deprecated, with `load()`. `create(host)` / `createStandalone()` make its one engine; static `defaultWasmPath()` / `defaultModulePath()` return the same as those of `LuaEngine`. |
 
 Types: `EngineOptions`, `StandaloneOptions`, `LoadOptions`, `EngineLimits`,
 `RedisHost`, `RedisCallHandler`, `RedisCallContext`, `RedisLogHandler`,

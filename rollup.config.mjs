@@ -22,18 +22,18 @@ const nodeExternal = [
   ...assetExternal,
 ];
 
-const ts = (declaration) =>
+// No declarations here: the last build bundles them straight from src/, so no
+// per-module .d.ts ends up in dist/ (and in the npm package).
+const ts = () =>
   typescript({
     tsconfig: "./tsconfig.json",
-    declaration,
-    declarationMap: declaration,
-    declarationDir: declaration ? "./dist" : undefined,
+    declaration: false,
+    declarationMap: false,
     sourceMap: true,
   });
 
 export default [
   // Node build (ESM + CJS) — `./loader.js` resolves to the Node loader.ts.
-  // Emits the declarations the dts bundle below consumes.
   {
     input: "./src/index.ts",
     output: [
@@ -41,10 +41,10 @@ export default [
       { file: "dist/index.node.cjs", format: "cjs", sourcemap: true },
     ],
     external: nodeExternal,
-    plugins: [resolve({ preferBuiltins: true }), commonjs(), ts(true)],
+    plugins: [resolve({ preferBuiltins: true }), commonjs(), ts()],
   },
   // Browser build (ESM) — alias `./loader.js` to the fetch-based browser loader
-  // so no `node:*` builtin enters the graph. No declarations (node build emits them).
+  // so no `node:*` builtin enters the graph.
   {
     input: "./src/index.ts",
     output: { file: "dist/index.browser.mjs", format: "esm", sourcemap: true },
@@ -57,14 +57,14 @@ export default [
       }),
       resolve({ browser: true }),
       commonjs(),
-      ts(false),
+      ts(),
     ],
   },
-  // Bundled declaration file.
+  // Bundled declaration file, the only one in dist/.
   {
-    input: "./dist/index.d.ts",
+    input: "./src/index.ts",
     output: { file: "dist/index.d.ts", format: "es" },
     external: assetExternal,
-    plugins: [dts()],
+    plugins: [dts({ tsconfig: "./tsconfig.json" })],
   },
 ];

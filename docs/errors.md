@@ -300,10 +300,12 @@ run the script:
 | `Error: LuaEngine is unusable: ...` | an earlier call failed as in the two rows above (`cause` holds the original error) | unusable |
 | `Error: LuaEngine has been disposed` | `dispose()` was called | disposed |
 
-Creating an engine throws for bad options: `load()` a `RangeError` for an invalid
+`LuaEngine.create` throws for bad options: a `RangeError` for an invalid
 [limit](limits.md), [`profile` or `compat` value](compat.md#compatibility-profiles),
-and `create()` a `TypeError` for a missing or incomplete
-[host](host-interface.md#redishost).
+and a `TypeError` for a missing or incomplete
+[host](host-interface.md#redishost). So do `LuaEngine.createStandalone`, which
+takes no host, and the deprecated `load()` and `module.create()`, each for the
+options it takes.
 
 `compile` also throws when a custom WASM binary built before it existed (ABI
 version 3 or older) has no `compile` export; the engine stays usable.
