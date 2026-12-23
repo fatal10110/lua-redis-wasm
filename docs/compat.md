@@ -148,8 +148,8 @@ constant (`returns: null` makes it return nothing), or `{ call }` for a host
 function that gets the Lua arguments (see
 [host-interface.md](host-interface.md#host-functions-on-the-redis-table)).
 `server`, where the profile enables it (`serverAlias`), is an alias of `redis`
-(same table, same injected props) — it is not configured through `redisProps`. Numeric values follow
-Redis's number semantics: a Lua number returned from a script is truncated to
+(same table, same injected props) — it is not configured through `redisProps`.
+Numeric values follow Redis's number semantics: a Lua number returned from a script is truncated to
 an integer, so a non-integer numeric prop reads back truncated.
 
 ## Determinism and Sandbox Rules
