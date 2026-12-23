@@ -51,9 +51,10 @@
     "smoke": "./wasm/build/docker-test.sh",
     "build:ts": "rm -rf dist && rollup -c",
     "build": "npm run build:wasm && npm run build:ts && node ./scripts/copy-wasm.mjs",
+    "typecheck": "tsc -p tsconfig.test.json",
     "test": "npm run build:wasm && node --test --test-timeout=60000 --import tsx test/**/*.test.ts",
     "test:skip-wasm": "node --test --test-timeout=60000 --import tsx test/**/*.test.ts",
-    "prepublishOnly": "npm run build && npm test"
+    "prepublishOnly": "npm run build && npm run test:skip-wasm"
   },
   "devDependencies": {
     "@rollup/plugin-alias": "^6.0.0",
