@@ -206,6 +206,9 @@ test("maxFuel: each loop of the matcher is charged for its length", FUEL_TIMEOUT
     "frontier set": "return string.find(string.rep('a', 20), '%f[' .. string.rep('b', 1e6) .. ']')",
     "back-reference":
       "local s = '(' .. string.rep('a', 5e5) .. ')'\nreturn string.find(string.rep(s, 12), '^(%b())' .. string.rep('%1', 11))",
+    // Compares about 6000, 5999, 5998, ... bytes, and each comparison fails at the c.
+    "back-reference that fails late":
+      "return string.find(string.rep('a', 6000) .. 'b' .. string.rep('a', 5999) .. 'c' .. string.rep('d', 6000), '^(a*)b.-%1')",
     "replacement string": "return string.gsub(string.rep('a', 1000), '(b*)', string.rep('%1', 1000))",
     // Many short items, which the matcher passes over without calling itself.
     "back-references to an empty capture": "return string.find('x', '^(b*)' .. string.rep('%1', 1.1e6))",
@@ -234,6 +237,9 @@ test("maxFuel: each loop of the matcher is charged for its length", FUEL_TIMEOUT
   // The same back-reference pattern, with fewer comparisons.
   const few = "local s = '(' .. string.rep('a', 5e5) .. ')'\nreturn string.find(string.rep(s, 3), '^(%b())%1%1')";
   assert.equal(engine.eval(few), 1);
+  // Long captures, but each comparison fails at its first byte and costs one step.
+  const early = "return string.find('a' .. string.rep('b', 1e5), '^(.-)%1$')";
+  assert.equal(engine.eval(early), null);
 });
 
 test("maxFuel: many short matches are charged too", FUEL_TIMEOUT, async () => {
