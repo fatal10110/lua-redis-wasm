@@ -292,7 +292,7 @@ run the script:
 |---|---|---|
 | `RangeError` | the script, KEYS or ARGV does not fit in the 64 MB WASM heap | usable |
 | `WasmFault` (exported) | the module's `_alloc` threw | unusable |
-| other `Error` | a WASM trap or abort (e.g. `cmsgpack.pack` running out of heap aborts, as in Redis) | unusable |
+| other `Error` | a WASM trap or abort (a script running out of heap is not one: it replies `not enough memory`, `cmsgpack.pack` included) | unusable |
 | `Error: LuaEngine is unusable: ...` | an earlier call failed as in the two rows above (`cause` holds the original error) | unusable |
 | `Error: LuaEngine has been disposed` | `dispose()` was called | disposed |
 

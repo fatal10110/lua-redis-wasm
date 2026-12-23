@@ -983,6 +983,10 @@ LUALIB_API int luaopen_bit(lua_State *L);
  * shrinks the encode buffers cjson keeps. Called after every script. */
 void cjson_release_buffers(void);
 
+/* lua_cmsgpack_checked.c: frees the buffer of a cmsgpack.pack call an error
+ * unwound. Called after every script. */
+void cmsgpack_release_buffers(void);
+
 static void load_redis_modules(lua_State *L) {
   luaLoadLib(L, "cjson", luaopen_cjson);
   luaLoadLib(L, "struct", luaopen_struct);
@@ -1546,6 +1550,7 @@ static PtrLen run_script(const char *script, size_t script_len, int has_args,
   // value of a multi-value return, or nil when the script returns nothing.
   int status = lua_pcall(g_state, 0, 1, errfunc);
   cjson_release_buffers();
+  cmsgpack_release_buffers();
   // Free the script's garbage before allocating the reply: a script that
   // filled the heap and caught the error would otherwise leave no room for it.
   // run_guarded acts on the result once the reply is built.

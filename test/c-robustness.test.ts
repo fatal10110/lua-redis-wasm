@@ -2,6 +2,7 @@
  * Robustness of the C side of the module:
  * - cjson running out of memory raises Lua's "not enough memory" instead of
  *   aborting the module, without leaking its buffers (#74);
+ * - cmsgpack.pack does the same (#117);
  * - nested C calls hit Lua's "C stack overflow" error instead of overflowing
  *   the WASM C stack (#77).
  */
@@ -112,6 +113,91 @@ test("cjson: a decode that runs out of memory does not leak its scratch buffer",
   assertUsable(engine);
   assertLargeAllocationSucceeds(engine);
 });
+
+// =============================================================================
+// cmsgpack out of memory (#117)
+// =============================================================================
+
+/** Packs `count` copies of an `mb` MB string. */
+const packCopies = (mb: number, count: number) =>
+  `local s = string.rep('x', ${mb} * 1024 * 1024) return #cmsgpack.pack(${Array(count).fill("s").join(", ")})`;
+
+for (const [what, script] of [
+  // The pack buffer cannot grow.
+  ["2 x 12 MB", packCopies(12, 2)],
+  ["3 x 10 MB", packCopies(10, 3)],
+  ["1 x 16 MB", packCopies(16, 1)],
+  // The buffer fits, but the strings Lua builds from it do not.
+  ["2 x 8 MB", packCopies(8, 2)],
+] as const) {
+  test(`cmsgpack: packing ${what} raises 'not enough memory' and leaks nothing`, TIMEOUT, async () => {
+    const engine = await standalone();
+    for (let round = 0; round < 10; round++) {
+      assertErr(engine.eval(script), /^not enough memory$/);
+      assert.equal(engine.eval("return cmsgpack.unpack(cmsgpack.pack({1, {2, 'a'}}))[2][1]"), 2);
+    }
+    assertUsable(engine);
+    assertLargeAllocationSucceeds(engine);
+  });
+}
+
+test("cmsgpack: the memory error can be caught, and cmsgpack keeps working", TIMEOUT, async () => {
+  const engine = await standalone();
+  // Several failures in one script: each failed call gives its buffer back.
+  const reply = engine.eval(`
+    local s = string.rep('x', 12 * 1024 * 1024)
+    local failed, ok, err = 0
+    for i = 1, 10 do
+      ok, err = pcall(cmsgpack.pack, s, s)
+      if not ok and err == 'not enough memory' then failed = failed + 1 end
+    end
+    return {failed, cmsgpack.pack({1, 'a'}, true)}
+  `);
+  assert.deepEqual(reply, [10, Buffer.from([0x92, 0x01, 0xa1, 0x61, 0xc3])]);
+
+  // Raised on the coroutine running cmsgpack: resume reports it.
+  const inCoroutine = engine.eval(`
+    local s = string.rep('x', 12 * 1024 * 1024)
+    local co = coroutine.create(function() return cmsgpack.pack(s, s) end)
+    local ok, err = coroutine.resume(co)
+    return {tostring(ok), err, coroutine.status(co), cmsgpack.pack(1)}
+  `);
+  assert.deepEqual(inCoroutine, [
+    Buffer.from("false"),
+    Buffer.from("not enough memory"),
+    Buffer.from("dead"),
+    Buffer.from([0x01]),
+  ]);
+
+  // Caught inside the coroutine, which goes on.
+  const caughtInside = engine.eval(`
+    local s = string.rep('x', 12 * 1024 * 1024)
+    local co = coroutine.wrap(function()
+      local ok, err = pcall(cmsgpack.pack, s, s)
+      coroutine.yield(err)
+      return cmsgpack.pack(2)
+    end)
+    return {co(), co()}
+  `);
+  assert.deepEqual(caughtInside, [Buffer.from("not enough memory"), Buffer.from([0x02])]);
+  assertUsable(engine);
+  assertLargeAllocationSucceeds(engine);
+});
+
+test("cmsgpack: an unpack that runs out of memory leaves the engine usable", TIMEOUT, async () => {
+  const engine = await standalone();
+  // An array of 4 million empty tables, 1 byte each packed.
+  const script = "return #cmsgpack.unpack('\\221\\0\\61\\9\\0' .. string.rep('\\144', 4e6))";
+  for (let round = 0; round < 5; round++) {
+    assertErr(engine.eval(script), /^not enough memory$/);
+  }
+  assertUsable(engine);
+  assertLargeAllocationSucceeds(engine);
+});
+
+// =============================================================================
+// cjson output
+// =============================================================================
 
 test("cjson: encoding output is unchanged", TIMEOUT, async () => {
   const engine = await standalone();

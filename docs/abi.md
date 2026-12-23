@@ -234,11 +234,12 @@ The WASM module exports the following functions:
     collection after any `eval` that leaves more than 16 MB of Lua memory in
     use (and rebuilds the VM if that collection runs out of memory). Every Lua
     call on the eval path runs protected; a `lua_atpanic` handler turns an
-    error that still escapes into an error reply and a rebuilt VM. `cmsgpack` allocates without NULL checks, so it is compiled
-    (`wasm/src/lua_cmsgpack_checked.c`) against an allocator that aborts on
-    OOM, like Redis's. An exception thrown *from* `alloc` (or any other
-    export) unwound WASM frames without their cleanup, so the engine treats it
-    as fatal and refuses further evaluations.
+    error that still escapes into an error reply and a rebuilt VM. `cmsgpack`
+    allocates without NULL checks, so it is compiled
+    (`wasm/src/lua_cmsgpack_checked.c`) against an allocator that raises the
+    same `not enough memory` error. An exception thrown *from* `alloc` (or any
+    other export) unwound WASM frames without their cleanup, so the engine
+    treats it as fatal and refuses further evaluations.
 
 - `free_mem(ptr)`
   - Frees memory allocated by `alloc` or reply buffers.
