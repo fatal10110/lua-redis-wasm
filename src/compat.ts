@@ -36,6 +36,8 @@ const NUMBER_ARG_FORMAT_BITS: Record<NumberArgFormat, number> = {
  * Profile presets -> the Lua behavior flags. Mirrors the
  * Redis/Valkey version matrix (see redis-version-lua-behavior-matrix).
  */
+// One row per profile, so that the columns can be compared.
+// prettier-ignore
 export const COMPAT_PROFILES: Record<CompatProfile, Required<CompatOverrides>> = {
   "redis-6.2": { print: true, os: false, serverAlias: false, reseedRandom: true, tableErrors: false, shebang: false, numberArgFormat: "%.17g" },
   "redis-7.0": { print: false, os: false, serverAlias: false, reseedRandom: false, tableErrors: true, shebang: true, numberArgFormat: "%.17g" },

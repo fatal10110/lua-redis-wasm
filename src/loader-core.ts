@@ -162,7 +162,7 @@ export type EmscriptenModuleFactory = (options: {
   instantiateWasm?: (
     imports: WebAssembly.Imports,
     successCallback: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void
-  ) => WebAssembly.Exports | {};
+  ) => WebAssembly.Exports | object;
   [key: string]: unknown;
 }) => Promise<WasmExports>;
 

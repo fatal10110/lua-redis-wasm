@@ -271,9 +271,8 @@ test("lifecycle: a disposed engine no longer keeps its WASM memory alive", async
 });
 
 test("lifecycle: dispose() from a host callback is refused and leaves the engine intact", async () => {
-  let engine!: LuaEngine;
   let refusal: unknown;
-  engine = await LuaEngine.create({
+  const engine: LuaEngine = await LuaEngine.create({
     host: host({
       redisCall: () => {
         try {
@@ -347,9 +346,8 @@ test("lifecycle: reset() keeps limits, compat profile, redisProps and host", asy
 });
 
 test("lifecycle: reset() from a host callback is refused", async () => {
-  let engine!: LuaEngine;
   let refusal: unknown;
-  engine = await LuaEngine.create({
+  const engine: LuaEngine = await LuaEngine.create({
     host: host({
       redisCall: () => {
         try {

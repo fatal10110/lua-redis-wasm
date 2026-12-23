@@ -31,10 +31,6 @@ async function resolveWasmPath(): Promise<string> {
   throw new Error(`WASM file not found. Checked: ${candidates.join(", ")}`);
 }
 
-function bufferEqual(a: Buffer, b: Buffer): boolean {
-  return a.length === b.length && a.compare(b) === 0;
-}
-
 /** The text of a bulk string reply; fails on any other reply. */
 function text(value: ReplyValue): string {
   assert.ok(Buffer.isBuffer(value), `expected a bulk string, got ${String(value)}`);

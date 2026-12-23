@@ -38,7 +38,7 @@ async function loadGlueFactory(
   }
   // Bundled default: literal specifier so the bundler emits + resolves the glue
   // as a co-located asset.
-  // @ts-ignore - Emscripten glue has no type declarations; resolved by the bundler.
+  // @ts-expect-error - Emscripten glue has no type declarations; resolved by the bundler.
   const imported = await import("./redis_lua.mjs");
   return (imported.default ?? imported) as EmscriptenModuleFactory;
 }

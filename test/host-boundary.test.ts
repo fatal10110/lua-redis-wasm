@@ -456,7 +456,6 @@ test("host boundary: a throwing _alloc marks the engine unusable", async () => {
 test("host boundary: a throwing _alloc inside a host import marks the engine unusable", async () => {
   const abort = new Error("Aborted(OOM)");
   let exports: WasmExports | undefined;
-  let realAlloc: WasmExports["_alloc"] | undefined;
   const engine = (await load()).create(
     host({
       redisCall: () => {
@@ -468,7 +467,7 @@ test("host boundary: a throwing _alloc inside a host import marks the engine unu
     }),
   );
   exports = exportsOf(engine);
-  realAlloc = exports._alloc;
+  const realAlloc = exports._alloc;
 
   assert.throws(
     () => engine.eval("return redis.call('GET', 'k')"),

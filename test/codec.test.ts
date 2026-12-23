@@ -11,7 +11,7 @@ import {
   encodeRedisProps,
   decodePropArgs
 } from "../src/codec.js";
-import type { RedisPropHandler, RedisProps, ReplyValue } from "../src/types.js";
+import type { RedisPropHandler, ReplyValue } from "../src/types.js";
 
 // -----------------------------------------------------------------------------
 // ensureBuffer tests

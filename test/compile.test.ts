@@ -180,8 +180,7 @@ test("compile(): a following eval does not parse the script again", async () => 
 
 test("compile(): refused while a script runs, like eval", async () => {
   const nested: ReplyValue[] = [];
-  let engine!: LuaEngine;
-  engine = await LuaEngine.create({
+  const engine: LuaEngine = await LuaEngine.create({
     host: host({
       redisCall: () => {
         nested.push(engine.compile("return 1"), engine.compile(SYNTAX));
