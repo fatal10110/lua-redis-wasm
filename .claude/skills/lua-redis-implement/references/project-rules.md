@@ -31,9 +31,9 @@ A change to the left column is incomplete without the right one.
 | Encoding, reply tag, script error flag | `wasm/include/abi.h`, `src/codec.ts`, `docs/abi.md`; the smoke test that reads the layout (`wasm/src/tests/runtime_panic_smoke.c`); both directions in `test/codec.test.ts` |
 | Any breaking ABI change | `REDIS_LUA_WASM_ABI_VERSION` in `abi.h`, the Versioning list in `docs/abi.md`, the `_Static_assert` in `runtime_panic_smoke.c`, the ABI version named in `src/` comments, the changelog |
 | New WASM export | `abi.h`, `EXPORTED_FUNCTIONS` in `wasm/build/build.sh`, `WasmExports` in `src/loader-core.ts` (optional if an older custom `.wasm` must keep working), `docs/abi.md` |
-| New or changed host import | `abi.h`, `wasm/src/library_host.js`, `wasm/src/tests/test_host_stubs.c`, the import table in `src/engine.ts`, `docs/abi.md`; `docs/host-interface.md` if the host sees it |
+| New or changed host import | `abi.h`, `wasm/src/library_host.js`, `wasm/src/tests/test_host_stubs.c`, the import table in `src/engine.ts` (`load()`) and its guards in `src/host-imports.ts`, `docs/abi.md`; `docs/host-interface.md` if the host sees it |
 | New C file | the source lists of both `wasm/build/build.sh` and `wasm/build/run-smoke-tests.sh` |
-| Compat flag or profile | the `COMPAT_*` macros in `wasm/src/runtime.c`, the same constants and the profile tables in `src/engine.ts`, the types in `src/types.ts`, the tables in `docs/compat.md`, tests for every profile |
+| Compat flag or profile | the `COMPAT_*` macros in `wasm/src/runtime.c`, the same constants and the profile tables in `src/compat.ts`, the types in `src/types.ts`, the tables in `docs/compat.md`, tests for every profile |
 | Error text, code or `meta` | `docs/errors.md`, and `docs/compat.md` when it differs by version; `test/error-model.test.ts` or `test/profile-wording.test.ts` |
 | Limits, memory or stack behavior | `docs/limits.md`, `test/limits.test.ts` or `test/vm-robustness.test.ts` |
 | Public API | JSDoc, `src/index.ts`, the README (guide and API table) |
