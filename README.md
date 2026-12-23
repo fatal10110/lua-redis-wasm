@@ -272,9 +272,10 @@ engine.eval("while true do end");
 - Limits must be non-negative integers; anything else throws a `RangeError`.
 - `0` means "no limit" for the byte limits and "the default" for `maxFuel`:
   the instruction budget can be raised but not switched off.
-- The budget counts Lua instructions and the work of pattern matching, not time,
-  so results are deterministic. Time spent in your callbacks is not counted, and a
-  script cannot escape the budget with `pcall`. For a time limit, see
+- The budget counts Lua instructions and the work of pattern matching and
+  `string.find`, not time, so results are deterministic. Time spent in your
+  callbacks is not counted, and a script cannot escape the budget with `pcall`.
+  For a time limit, see
   [Limit wall-clock time](docs/limits.md#limit-wall-clock-time).
 - Each engine has a fixed 64 MB memory heap. A script that runs out of memory
   gets a `not enough memory` error, and the engine keeps working.

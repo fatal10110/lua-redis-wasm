@@ -74,9 +74,10 @@ When executing untrusted Lua scripts:
 3. **Sanitize** data returned from host callbacks
 4. **Isolate** engines per-user or per-request, and `dispose()` them when done
 5. **Monitor** execution time and resource usage (the fuel budget counts Lua
-   instructions and pattern matching, not time spent in host callbacks or other C
-   functions). For a hard deadline, run the engine in a `Worker` and terminate it
-   (see [docs/limits.md](docs/limits.md#limit-wall-clock-time))
+   instructions, pattern matching and `string.find`, not time spent in host
+   callbacks or other C functions). For a hard deadline, run the engine in a
+   `Worker` and terminate it (see
+   [docs/limits.md](docs/limits.md#limit-wall-clock-time))
 6. **Recreate** an engine that throws `WasmFault` or `LuaEngine is unusable`
    (see [docs/errors.md](docs/errors.md#exceptions-thrown-by-the-engine))
 
@@ -130,8 +131,8 @@ We regularly update dependencies to address security vulnerabilities:
 ## Known Limitations
 
 - **Sandboxing**: While WASM provides isolation, it's not a complete security sandbox
-- **Fuel gap**: time spent in host callbacks and in C functions other than the
-  pattern matcher, such as a plain `string.find` on long strings, is not charged
+- **Fuel gap**: time spent in host callbacks and in C functions other than those
+  of pattern matching, such as `string.reverse` on long strings, is not charged
   against `maxFuel` (see [docs/limits.md](docs/limits.md#limit-wall-clock-time))
 - **Side channels**: Timing attacks may be possible
 - **Resource monitoring**: Host is responsible for monitoring overall system resources

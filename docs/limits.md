@@ -12,7 +12,7 @@ All limits are enforced by the WASM runtime.
 
 | Limit | Default | Meaning | On overflow |
 |---|---|---|---|
-| `maxFuel` | 10,000,000 | Lua VM instructions per evaluation, plus the work of pattern matching | `ERR Script killed by fuel limit` |
+| `maxFuel` | 10,000,000 | Lua VM instructions per evaluation, plus the work of pattern matching and `string.find` | `ERR Script killed by fuel limit` |
 | `maxReplyBytes` | no limit | Size of the encoded script reply | `ERR reply exceeds configured limit` |
 | `maxArgBytes` | no limit | Size of the encoded KEYS + ARGV array | `ERR KEYS/ARGV exceeds configured limit` |
 
@@ -36,7 +36,7 @@ All limits are enforced by the WASM runtime.
   of 1000, not Redis's wall-clock `lua-time-limit` / `busy-reply-threshold`. The
   engine runs one script synchronously, so there is no `BUSY` reply,
   `SCRIPT KILL` or `SHUTDOWN NOSAVE`, and time spent in host callbacks or inside
-  C functions other than the pattern matcher is not charged (see
+  C functions other than those of pattern matching is not charged (see
   [Limit wall-clock time](#limit-wall-clock-time)).
 - Each evaluation starts with the full budget.
 - A script that spends the budget aborts with
@@ -64,14 +64,20 @@ All limits are enforced by the WASM runtime.
   on 1.1 MB of text, `s:gsub('%s+', ' ')` costs 391,000 and
   `s:gmatch('(%w+)=(%w+)')` with its loop 1,365,000. A script that runs patterns
   over many megabytes may need a higher `maxFuel`.
+- A plain `string.find` (`plain` set to `true`, or no special characters in the
+  pattern) costs fuel in the same steps: one for each place where the first
+  character of the searched string is found, and one for every 8 bytes passed over
+  or found equal. An ordinary search costs about 0.01 to 0.1 instructions per
+  byte of the subject; one that compares long equal parts again and again, such as
+  looking for `('a'):rep(1e5) .. 'b'` in `('a'):rep(2e5)`, is killed.
 
 ## Limit wall-clock time
 `maxFuel` does not bound time. These are not charged:
 - host callbacks;
-- C functions other than the pattern matcher. Most take time in proportion to the
-  data they handle, but a plain `string.find` (`plain` set to `true`, or no
-  special characters in the pattern) can take the product of the two lengths:
-  looking for 200,000 bytes in 400,000 took 18 seconds in one measurement.
+- C functions other than those of pattern matching (`string.find`, `match`,
+  `gmatch`, `gsub`). Many take time in proportion to the data they handle, so a
+  loop that calls one on a long string can run for hours within the default
+  budget: each call costs a few instructions, whatever the length.
 
 The engine runs on the calling thread and cannot be interrupted from it, so a
 timer in that thread does not fire while a script runs. For a hard deadline, run
@@ -114,8 +120,8 @@ import { runScript } from "./run-script.mjs";
 
 console.log(await runScript("return 1 + 1", 5000)); // 2
 
-// One plain search that would take many minutes: a C call that costs no fuel.
-const slow = "return string.find(string.rep('a', 4e6), string.rep('a', 2e6) .. 'b', 1, true)";
+// Would take hours: each call copies 10 MB but costs a few instructions.
+const slow = "local s = string.rep('a', 1e7) for i = 1, 1e6 do s:reverse() end";
 await runScript(slow, 5000).catch((error) => console.log(error.message)); // script stopped after 5000 ms
 ```
 
