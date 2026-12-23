@@ -32,8 +32,8 @@ export type RedisHost = {
 };
 ```
 
-`LuaEngine.create` and `module.create` check the host first: they throw a
-`TypeError` that names the problem when it is missing, when `redisCall`,
+`LuaEngine.create` and the deprecated `module.create` check the host first: they
+throw a `TypeError` that names the problem when it is missing, when `redisCall`,
 `redisPcall` or `log` is not a function, or when `onSetResp` is set and is not
 one (`host.redisPcall must be a function, got undefined`). The module is not used
 up by that, so `create` can be called again.

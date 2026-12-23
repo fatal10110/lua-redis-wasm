@@ -87,8 +87,9 @@ lua-redis-wasm/
 - `npm run lint` - Check TypeScript and JavaScript with ESLint (`eslint.config.mjs`)
 - `npm run format` - Format TypeScript, JavaScript and JSON with Prettier (`.prettierrc.json`)
 - `npm run format:check` - Check the formatting without changing files
+- `npm run typecheck` - Type-check `src/` and `test/`
 
-CI runs `lint` and `format:check` on every pull request.
+CI runs `lint`, `format:check` and `typecheck` on every pull request.
 
 ## Coding Standards
 
