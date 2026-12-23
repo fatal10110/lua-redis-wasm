@@ -359,7 +359,9 @@ A function (kind 1) with vtype 0 to 3 ignores its arguments and returns the valu
     engine throws an `Error` that names both versions;
   - an older version is accepted, and so is a binary without the export (built
     before it existed). The engine detects the optional exports such a binary
-    lacks, but does not translate an older encoding.
+    lacks, but does not translate an older encoding. An older binary also needs the
+    `redis_lua.mjs` it was built with: the glue of another build may not provide its
+    imports.
 - The check needs an instance, so a newer binary with an import that this
   package does not provide fails to instantiate instead (`Failed to instantiate
   redis_lua.wasm: ...`).

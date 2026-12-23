@@ -10,9 +10,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 This release runs scripts with a `#!lua` line and lets your host add functions to the
 `redis` table. The fuel limit now also covers pattern matching, `string.find` and short
-coroutines, which could run without bound before. Mistakes in the options fail when the
-engine is created instead of being ignored. No API was removed, but some scripts and
-options behave differently: see [what to check](docs/upgrading.md#from-21-to-22).
+coroutines, which could run without bound before. An unknown `profile`, a `compat` flag
+that is not a boolean and an incomplete `host` now fail when the engine is created. No API
+was removed, but some scripts and options behave differently: see
+[what to check](docs/upgrading.md#from-21-to-22).
 
 The documentation was reworked too: the [README](README.md) lists every option and method,
 and [docs/errors.md](docs/errors.md#write-the-error-a-server-sends) has complete functions
@@ -41,10 +42,10 @@ that write an error reply as Redis 6.2, Redis 7 or Valkey does.
   not the script. Its one value is `@err_handler_def`, with the `redis-6.2`
   profile.
 - **WASM ABI version 6** (2.1.0 had 4). This matters only if you load your own
-  `redis_lua.wasm`: rebuild it from this release. One built from 2.1.0 still runs
-  scripts, but rejects `#!lua` lines, ignores `numberArgFormat` and never sets
-  `meta.source`; `scriptFlags()` throws with it, and so does creating an engine with a
-  `{ call }` member. The changes are listed in [docs/abi.md](docs/abi.md#versioning).
+  `redis_lua.wasm`: rebuild it from this release. One built from 2.1.0 runs scripts only
+  together with its own `redis_lua.mjs` (`modulePath`). Even then it rejects `#!lua`
+  lines, ignores `numberArgFormat` and never sets `meta.source`; `scriptFlags()` throws
+  with it, and so does creating an engine with a `{ call }` member. The changes are listed in [docs/abi.md](docs/abi.md#versioning).
 - **A check of the ABI version** (#118): the WASM binary exports `abi_version()`,
   and creating an engine from a custom `.wasm` with a newer ABI than the package
   supports throws an `Error` that names both versions. Before, nothing compared

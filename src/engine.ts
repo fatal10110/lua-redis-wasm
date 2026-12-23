@@ -287,8 +287,8 @@ export class LuaEngine {
   /**
    * Releases the engine: closes the Lua VM and drops this engine's references
    * to its WASM instance (with its linear memory) and to the host callbacks,
-   * so they can be garbage collected. Afterwards eval, evalWithArgs, compile
-   * and reset throw. Calling it again does nothing.
+   * so they can be garbage collected. Afterwards eval, evalWithArgs, compile,
+   * scriptFlags and reset throw. Calling it again does nothing.
    *
    * @throws Error if a script is running (i.e. when called from one of this
    *   engine's host callbacks); the engine is left untouched, so dispose it

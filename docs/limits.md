@@ -54,9 +54,9 @@ script ends, and one inside a coroutine stops the whole script.
 | A plain `string.find` | about 0.01 to 0.1 per byte of text |
 | Your host callbacks, and other C functions such as `string.reverse` | only the call itself |
 
-For example, on 1.1 MB of text `s:gsub('%s+', ' ')` costs 391,000 instructions, and
-`s:gmatch('(%w+)=(%w+)')` with its loop 1,365,000. The default budget allows just under
-10,000 coroutines.
+For example, on the 1.1 MB of `('id=1 '):rep(220000)`, `s:gsub('%s+', ' ')` costs about
+396,000 instructions, and an empty loop over `s:gmatch('(%w+)=(%w+)')` about 660,000. The
+default budget allows about 9,900 short coroutines.
 
 **Choosing a value.** The default of 10,000,000 is enough for most scripts. Raise it for a
 script you trust that is stopped, for example one that runs patterns over many megabytes.

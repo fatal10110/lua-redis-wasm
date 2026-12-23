@@ -22,16 +22,18 @@ errors, and what `eval` throws. The README's
 
 | What happened | `err` and `code` | `meta` |
 |---|---|---|
-| The script was aborted: `error(...)`, a runtime error, an uncaught `redis.call` error, out of memory | the message and its code | `line`, `sha` |
+| The script was aborted: `error(...)`, a runtime error, an uncaught `redis.call` error, no memory left | the message and its code | `line`, `sha` |
 | The fuel limit stopped the script | `Script killed by fuel limit`, `ERR` | `line`, `sha` |
 | The script read an undefined global | `global-read`, `ERR` | `kind`, `name`, `line`, `sha` |
 | A `redis.call` argument was not a string or number | `command-arg-type`, `ERR` | `kind`, `line`, `sha` |
 | The script is not valid Lua | Lua's message, `ERR` | `kind` (`compile`), `line`, `sha` |
 | The `#!lua` line is bad | the server's message, `ERR` | none |
-| The engine refused the run or the reply: `maxArgBytes` or `maxReplyBytes` exceeded, a [nested evaluation](host-interface.md#nested-evaluation), no Lua VM after a failed `reset()` | the reason, `ERR` | none |
+| The engine could not start the script: `maxArgBytes` exceeded, `KEYS` and `ARGV` too large for the heap, a [nested evaluation](host-interface.md#nested-evaluation), no Lua VM after a failed `reset()` | the reason, `ERR` | none |
+| The engine could not return the script's result: `maxReplyBytes` exceeded, nested deeper than 1000 levels, too large for the heap | the reason, `ERR` | none |
 | The script returned an error: `return redis.pcall(...)`, `return redis.error_reply('x')` | the returned error, unchanged | none |
 
-Return plain messages from your host callbacks, such as `ERR unknown command 'x'`. The
+Return messages with their code from your host callbacks, such as
+`ERR unknown command 'x'`, and nothing else. The
 position and the script's SHA1 are added when the error is written, not before.
 
 ### `code` and `err`
@@ -70,9 +72,11 @@ in capitals (`[A-Z][A-Z0-9]*`).
 
 - `line` is the line that failed, counted from 1, and `sha` the script's SHA1. Both are
   always set.
-- `source` names the Lua chunk `line` is in, when that is not the script. Its only value
-  is `@err_handler_def`, with `redis-6.2`; see
-  [below](#error-values-redis-62-cannot-report).
+- `source` is set in one case only: to `@err_handler_def`, when `line` is a line of Redis
+  6.2's error handler; see [below](#error-values-redis-62-cannot-report).
+- For an error in code that the script loaded with `loadstring`, `line` is the line in that
+  code, and nothing marks it. A server names that code instead of `@user_script` in its
+  reply; the functions below cannot.
 - `kind` marks the three errors that need the server's own wording:
 
   | `kind` | Raised for | What Redis says |
@@ -81,8 +85,8 @@ in capitals (`[A-Z][A-Z0-9]*`).
   | `global-read` | reading an undefined global, named in `name` | `user_script:<line>: Script attempted to access nonexistent global variable '<name>'` |
   | `command-arg-type` | a `redis.call` argument that is not a string or number | Redis 7.0 and later: `Lua redis lib command arguments must be strings or integers`; Valkey: `Command arguments must be strings or integers`; Redis 6.2: `@user_script: <line>: Lua redis() command arguments must be strings or integers` |
 
-- For `global-read` and `command-arg-type`, `err` is only the `kind`. `name` holds the raw
-  bytes of the name, so it may contain CR, LF or NUL.
+- For `global-read` and `command-arg-type`, `err` is only the `kind`. `name` is the
+  name decoded as UTF-8, and may contain CR, LF or NUL.
 
 The engine sets `kind` where it raises the error, never from the text. A script that raises
 the same text itself gets no `kind`, with one exception: a string equal to the message of an
@@ -109,7 +113,7 @@ function errorLine({ err, code, meta }: ReplyError): string {
   }
   let message = `${err}`;
   if (meta.kind === "global-read") {
-    const name = (meta.name ?? "").replace(/[\r\n]/g, " ");
+    const name = (meta.name ?? "").split("\0")[0].replace(/[\r\n]/g, " ");
     message = `user_script:${meta.line}: Script attempted to access nonexistent global variable '${name}'`;
   } else if (meta.kind === "command-arg-type") {
     // Valkey: "Command arguments must be strings or integers"
@@ -133,7 +137,7 @@ function errorLine62({ err, code, meta }: ReplyError): string {
   const { source = "@user_script", line, sha } = meta;
   let message = `${err}`;
   if (meta.kind === "global-read") {
-    const name = (meta.name ?? "").replace(/[\r\n]/g, " ");
+    const name = (meta.name ?? "").split("\0")[0].replace(/[\r\n]/g, " ");
     message = `user_script:${line}: Script attempted to access nonexistent global variable '${name}'`;
   } else if (meta.kind === "command-arg-type") {
     message = `@user_script: ${line}: Lua redis() command arguments must be strings or integers`;
@@ -229,7 +233,8 @@ What a script sees when it catches an error depends on the error model.
 | `redis.call` and other `redis.*` functions raise | a table, `{err='WRONGTYPE bad'}` | a string, `'WRONGTYPE bad'` |
 | `pcall(...)` returns | the text of `err` | the string |
 | the handler of `xpcall` gets | the table | the string |
-| an error code | `ERR` is added when there is none | nothing is added |
+| your host throws an error without a code | `ERR` is added | `ERR` is added |
+| your host returns `{ err }` without a code | `ERR` is added to a single word: `oops` → `ERR oops`, but `oops something` stays | nothing is added |
 | `redis.pcall` returns | `{err='...'}` | `{err='...'}` |
 
 - In the Redis 7 model, a host command error becomes
@@ -277,7 +282,7 @@ script:
 `LuaEngine.create` throws for bad options: a `RangeError` for an invalid
 [limit](limits.md), [`profile` or `compat` value](compat.md#compatibility-profiles),
 and a `TypeError` for a missing or incomplete
-[host](host-interface.md#redishost). So do `LuaEngine.createStandalone`, which
+[host](host-interface.md#redishost) and for an invalid member of `redisProps`. So do `LuaEngine.createStandalone`, which
 takes no host, and the deprecated `load()` and `module.create()`, each for the
 options it takes.
 

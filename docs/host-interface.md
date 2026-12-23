@@ -48,7 +48,9 @@ the host is missing, when `redisCall`, `redisPcall` or `log` is not a function, 
 - A thrown exception becomes an error reply carrying its message. When the
   message does not start with an uppercase error code, the generic `ERR` code
   is added (`throw new Error("oops")` → `ERR oops`, like Redis's
-  `addReplyError`). A returned `{ err }` reply is passed on as is.
+  `addReplyError`). A returned `{ err }` gets it only when
+  its message is a single word (`oops` → `ERR oops`, but `oops something` stays), so
+  include the code in what you return.
 - `args` is never empty. A `redis.call()` / `redis.pcall()` without arguments
   does not reach the host: the engine raises (or, for `redis.pcall`, returns)
   the server's `Please specify at least one argument ...` error, worded by the

@@ -22,6 +22,7 @@ The engine is the Lua 5.1 of Valkey 8.0.11, with the sandbox Redis and Valkey se
 | Redis libraries | `cjson`, `cmsgpack`, `struct`, `bit` |
 | Lua libraries | `string`, `table`, `math`, `coroutine`; `os` with only `os.clock`, depending on the profile |
 | Lua functions | `assert`, `collectgarbage`, `error`, `gcinfo`, `getmetatable`, `ipairs`, `load`, `loadstring`, `next`, `pairs`, `pcall`, `rawequal`, `rawget`, `rawset`, `select`, `setmetatable`, `tonumber`, `tostring`, `type`, `unpack`, `xpcall`; `print` with `redis-6.2` |
+| Other globals | `KEYS`, `ARGV`, `_G`, `_VERSION`; `server`, depending on the profile |
 
 As in Redis:
 
@@ -195,7 +196,8 @@ Two things decide the text:
 
 - The texts in the `redis-6.2` column, and the missing `ERR`, follow
   `compat.tableErrors`, so any profile with `tableErrors: false` has them. The difference
-  between the Redis and Valkey columns follows the profile.
+  between the Redis and Valkey columns follows the profile; with a Valkey profile and
+  `tableErrors: false`, `redis.setresp()` still says `server.setresp()`.
 - `redis.pcall` returns the error of its row, `redis.call` raises it. In Redis 6.2 the
   position is that of the caller, so `pcall(redis.call, 'set', 'k', {})` gives
   `=[C]: -1: Lua redis() command arguments ...`.
@@ -207,7 +209,7 @@ Two things decide the text:
 - `redis.error_reply('foo')` gives `ERR foo`, and `redis.error_reply('-ERR x')` gives
   `ERR x`. Redis 6.2 returns the text unchanged.
 - An undefined global whose name is not a string or number (`_G[true]`) raises
-  `Second argument to luaProtectedTableError must be a string or number`.
+  `user_script:1: Second argument to luaProtectedTableError must be a string or number`.
 - An uncaught `error()` with a table, `nil` or a boolean differs in Redis 6.2; see
   [errors.md](errors.md#error-values-redis-62-cannot-report).
 

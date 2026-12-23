@@ -23,6 +23,8 @@ with `Script killed by fuel limit`. Raise `limits.maxFuel` if it is a script you
 
 - pattern matching (`string.find`, `match`, `gmatch`, `gsub`) costs about 0.1 to 1.5
   instructions per byte;
+- a plain `string.find` costs about 0.01 to 0.1 instructions per byte, and more when it
+  compares long equal parts again and again;
 - each coroutine costs at least 1000 instructions.
 
 **If you use the `redis-6.2` or `redis-7.0` profile.**
@@ -45,9 +47,12 @@ reached: the engine raises the server's error itself.
 private. Use `LuaEngine.create`, and write `LuaEngine` instead of
 `InstanceType<typeof LuaEngine>`.
 
-**If you load your own `redis_lua.wasm`.** Rebuild it from this version. An older one
-still works, but without `scriptFlags()`, `#!lua` lines and `{ call }` members. A
-binary that is newer than the package is rejected.
+**If you load your own `redis_lua.wasm`.** Rebuild it, and the `redis_lua.mjs` that belongs
+to it, from this version. A 2.1.0 binary works only together with its own `redis_lua.mjs`
+(`modulePath`); without that, creating the engine fails with
+`Failed to instantiate redis_lua.wasm`. Even then these are missing: `scriptFlags()`,
+`#!lua` lines, `{ call }` members, `numberArgFormat` and `meta.source`. A binary that is
+newer than the package is rejected.
 
 **If you use `load()`.** It is deprecated; see
 [below](#replace-load-and-luawasmengine).

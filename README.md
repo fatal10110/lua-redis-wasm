@@ -205,11 +205,12 @@ engine.eval("return redis.call('NOPE')");
 | `code` | The error code (`ERR`, `WRONGTYPE`, ...). Missing when the error has none, as for `error({err='boom'})`. |
 | `meta.line`, `meta.sha` | Where the script failed: the line, and the script's SHA1. |
 | `meta.kind` | Set for three errors that need Redis's own wording: `compile` (not valid Lua, nothing ran), `global-read` (an undefined global, named in `meta.name`) and `command-arg-type` (a `redis.call` argument that is not a string or number). For the last two, `err` is just the kind. |
-| `meta.source` | Set only with the `redis-6.2` profile, for error values that version [cannot report](docs/errors.md#error-values-redis-62-cannot-report). |
+| `meta.source` | Set only with Redis 6.2 errors (`redis-6.2`, or `compat.tableErrors: false`), for error values that version [cannot report](docs/errors.md#error-values-redis-62-cannot-report). |
 
 `meta` is present when the script was aborted. It is missing for an error the
 script *returned* (for example `return redis.pcall(...)`), for a bad
-[`#!lua` line](#read-script-flags) and when a byte limit is exceeded.
+[`#!lua` line](#read-script-flags), and when the engine could not start the script or
+return its result, for example because of a byte limit.
 
 To answer a client the way Redis 7 does:
 
@@ -234,7 +235,9 @@ version, with the wording for each `meta.kind` and for Redis 6.2.
   `RangeError`, and the engine keeps working;
 - a failure inside the WebAssembly module throws an error, and the engine is unusable
   from then on: create a new one;
-- any call after `dispose()` throws an error.
+- a script, key or argument that is not a `Buffer`, `Uint8Array` or `string` throws a
+  `TypeError`;
+- any script call after `dispose()` throws an error.
 
 **Inside a script**, errors of `redis.call` are Redis 7 `{err=...}` tables by
 default; the `redis-6.2` [profile](#pick-a-redisvalkey-compatibility-profile) uses
@@ -431,7 +434,7 @@ It takes the same options as `LuaEngine.create`, without `host`.
   `redisProps` and host callbacks are kept, and so is the `math.random`
   sequence, as on a real server.
 - `engine.dispose()` releases the engine and its 64 MB of WebAssembly memory.
-  Afterwards `eval`, `evalWithArgs`, `compile` and `reset` throw. Calling
+  Afterwards `eval`, `evalWithArgs`, `compile`, `scriptFlags` and `reset` throw. Calling
   `dispose()` twice is fine.
 
 ```typescript
@@ -457,7 +460,8 @@ options to replace them:
 - `wasmPath` points at another `redis_lua.wasm`: a file path or `file://` URL in
   Node, a URL in the browser.
 - `wasmBytes` passes the binary directly (`Uint8Array` or `ArrayBuffer`).
-- `modulePath` points at the matching `redis_lua.mjs` glue.
+- `modulePath` points at the matching `redis_lua.mjs`, the JavaScript file that starts
+  the binary.
 
 Use binaries built from the same release as the package. A binary with a newer ABI
 version than the package supports is rejected when the engine is created.
