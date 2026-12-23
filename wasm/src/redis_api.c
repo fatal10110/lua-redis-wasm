@@ -243,20 +243,24 @@ static int arg_to_bytes(lua_State *L, int idx, char numbuf[NUMBER_ARG_BUF], cons
   }
 }
 
+#define ENCODE_ARGS_BAD_TYPE -1  /* an argument is not a string or number */
+#define ENCODE_ARGS_NO_MEMORY -2 /* the buffer does not fit the heap */
+
+/* Returns 0 or an ENCODE_ARGS_* failure; the caller frees ab->data either way. */
 static int encode_args(lua_State *L, int start, int argc, ArgBuffer *ab) {
   ab_init(ab, (uint32_t)argc);
   if (!ab->data) {
-    return -1;
+    return ENCODE_ARGS_NO_MEMORY;
   }
   for (int i = 0; i < argc; i++) {
     char numbuf[NUMBER_ARG_BUF];
     const char *data = NULL;
     size_t len = 0;
     if (arg_to_bytes(L, start + i, numbuf, &data, &len) != 0) {
-      return -1;
+      return ENCODE_ARGS_BAD_TYPE;
     }
     if (ab_append_string(ab, data, len) != 0) {
-      return -1;
+      return ENCODE_ARGS_NO_MEMORY;
     }
   }
   return 0;
@@ -375,6 +379,29 @@ static int bad_command_args(lua_State *L, int raise_on_error) {
     lua_getfield(L, -1, "err"); /* raise the string */
   }
   redis_mark_engine_error(L, ENGINE_ERROR_COMMAND_ARG_TYPE, -1, 0);
+  return lua_error(L);
+}
+
+/* redis.call() / redis.pcall() without arguments: there is no command, so the
+ * host is not called (#113). The error has the same form as bad_command_args'
+ * and is returned or raised the same way, but it is an ordinary error with its
+ * complete message, not an engine error kind. Redis 6.2 names redis.call() for
+ * redis.pcall() too.
+ * Derived from the argc == 0 checks of luaArgsToRedisArgv in Valkey 8.0's
+ * src/script_lua.c (same in Redis 7.2.4 but for the wording) and of
+ * luaRedisGenericCommand in Redis 6.2's src/scripting.c, BSD-3-Clause. */
+static int no_command_args(lua_State *L, int raise_on_error) {
+  const char *msg = !g_table_errors ? "Please specify at least one argument for redis.call()"
+                    : g_valkey_wording
+                        ? "Please specify at least one argument for this call"
+                        : "Please specify at least one argument for this redis lib call";
+  push_bad_call_error(L, msg);
+  if (!raise_on_error) {
+    return 1;
+  }
+  if (!g_table_errors) {
+    lua_getfield(L, -1, "err"); /* raise the string */
+  }
   return lua_error(L);
 }
 
@@ -599,12 +626,20 @@ static int push_host_reply(lua_State *L, PtrLen reply, int raise_on_error) {
 
 static int redis_call_common(lua_State *L, int raise_on_error) {
   int argc = lua_gettop(L);
-  /* A zero-arg redis.call()/redis.pcall() is dispatched to the host with an
-   * empty argument list so the host owns the exact error message and the
-   * call/pcall distinction (raise_on_error) is preserved natively. */
+  if (argc == 0) {
+    return no_command_args(L, raise_on_error);
+  }
   ArgBuffer ab;
-  if (encode_args(L, 1, argc, &ab) != 0) {
+  int rc = encode_args(L, 1, argc, &ab);
+  if (rc != 0) {
     free(ab.data);
+    if (rc == ENCODE_ARGS_NO_MEMORY) {
+      /* What Lua's own memory error leaves the script with: this string,
+       * without an ERR code, raised by redis.pcall too (#106). Lua keeps it
+       * interned, so pushing it needs no memory. */
+      lua_pushliteral(L, "not enough memory");
+      return lua_error(L);
+    }
     return bad_command_args(L, raise_on_error);
   }
   record_caller(L);
@@ -763,6 +798,8 @@ static int l_redis_log(lua_State *L) {
   return 0;
 }
 
+#define SHA1_HEX_LEN 40
+
 /* redis.sha1hex(s). Like luaRedisSha1hexCommand, anything but exactly one
  * argument raises "wrong number of arguments" (#95): {err="ERR ..."} with
  * table errors, the bare string in Redis 6.2 (lua_pushstring + lua_error, no
@@ -783,11 +820,18 @@ static int l_redis_sha1hex(lua_State *L) {
     len = 0;
   }
   PtrLen out = host_sha1hex((uint32_t)(uintptr_t)data, (uint32_t)len);
-  if (out.ptr == 0 || out.len == 0) {
+  /* Free the host's buffer before pushing: a memory error raised by the push
+   * would skip it (#115). */
+  char digest[SHA1_HEX_LEN];
+  int ok = out.ptr != 0 && out.len == sizeof(digest);
+  if (ok) {
+    memcpy(digest, (const void *)(uintptr_t)out.ptr, sizeof(digest));
+  }
+  free_mem(out.ptr);
+  if (!ok) {
     return raise_api_error(L, "sha1hex failed");
   }
-  lua_pushlstring(L, (const char *)(uintptr_t)out.ptr, out.len);
-  free_mem(out.ptr);
+  lua_pushlstring(L, digest, sizeof(digest));
   return 1;
 }
 

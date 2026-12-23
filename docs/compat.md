@@ -200,6 +200,13 @@ an integer, so a non-integer numeric prop reads back truncated.
     (`pcall(redis.call, 'set', 'k', {})`) sees the same message, `=[C]: -1: ...`
     in Redis 6.2 when `pcall` calls `redis.call` directly. Uncaught, the host
     gets it as the `command-arg-type` engine error, which it words.
+  - `redis.call()` without arguments raises, and `redis.pcall()` returns, `ERR
+    Please specify at least one argument for this redis lib call` (Redis
+    7.x/8.0 profiles, no profile), `ERR Please specify at least one argument
+    for this call` (Valkey profiles), or, without table errors, `@user_script:
+    <line>: Please specify at least one argument for redis.call()` (Redis 6.2,
+    which names `redis.call()` for `redis.pcall()` too). The host is not
+    called, and the error is an ordinary one, with no `meta.kind`.
   - a read of a nonexistent global raises
     `user_script:<line>: Script attempted to access nonexistent global variable
     '<name>'` in every profile, which is what a script that catches it sees;
@@ -214,11 +221,12 @@ an integer, so a non-integer numeric prop reads back truncated.
     (`server.log() requires two arguments or more.`), the Redis ones
     `redis.log()`.
   - The `Invalid debug level.` / `Invalid log level.` choice and the Valkey
-    wording (`server.log()`, `Command arguments ...`) follow the profile only
-    (there is no override); with no profile it is the Redis 7.4+ wording
-    (`redis.log()`, `Invalid log level.`, `Lua redis lib command arguments
-    ...`). The Redis 6.2 `redis.pcall` form (`@user_script: <line>: Lua
-    redis() ...`) follows `compat.tableErrors` instead, like the other 6.2
+    wording (`server.log()`, `Command arguments ...`, `... for this call`)
+    follow the profile only (there is no override); with no profile it is the
+    Redis 7.4+ wording (`redis.log()`, `Invalid log level.`, `Lua redis lib
+    command arguments ...`, `... for this redis lib call`). The Redis 6.2
+    `redis.pcall` form (`@user_script: <line>: Lua redis() ...`, `... for
+    redis.call()`) follows `compat.tableErrors` instead, like the other 6.2
     forms above: `redis-8.0` or `valkey-8.0` with `tableErrors: false` gets it,
     and `redis-6.2` with `tableErrors: true` gets `ERR Lua redis lib ...`.
 - An uncaught error table is reported by its `err` field, like Redis 7.0+'s

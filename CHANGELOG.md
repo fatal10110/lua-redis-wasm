@@ -42,6 +42,18 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **`redis.call()` and `redis.pcall()` without arguments** (#113) fail with the
+  server's message, worded by the profile: `Please specify at least one argument
+  for this redis lib call` (Redis 7.0+ and the default), `... for this call`
+  (Valkey) or `... for redis.call()` (Redis 6.2). The host is no longer called with
+  an empty `args`, which made the README's example host fail with `Cannot read
+  properties of undefined (reading 'toString')`. A host's own check for an empty
+  `args` is not reached any more. See [docs/compat.md](docs/compat.md).
+- **Arguments of `redis.call` or `redis.pcall` that do not fit the heap** (#106)
+  fail with `not enough memory`. Before, the error was `command-arg-type`, as if an
+  argument were not a string or number.
+- **`redis.sha1hex` frees the digest buffer when the script runs out of memory**
+  (#115). Before, 40 bytes leaked each time.
 - **Number arguments with the `redis-6.2` and `redis-7.0` profiles** (#103) are
   formatted with `%.17g`, as those versions do: `redis.call('SET', 'k', 0.1)`
   sends `0.10000000000000001`. Before, every profile used the Redis 7.2.5+ format
