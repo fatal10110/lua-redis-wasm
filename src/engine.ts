@@ -424,8 +424,9 @@ export class LuaEngine {
    * script's side effects and `redis.call`s do not happen, and the fuel budget
    * is not charged. It works in standalone engines too. No limit applies to
    * the script's size beyond the WASM heap, as for `eval` (`maxArgBytes`
-   * covers KEYS/ARGV only). The compiled function is not kept: a later `eval`
-   * compiles the script again.
+   * covers KEYS/ARGV only). The engine keeps the compiled form in a bounded
+   * cache, so a later `eval` of the same script usually does not parse it again
+   * (see "Script cache" in docs/limits.md).
    *
    * Like `eval`, it replies `ERR nested eval is not supported: a script is
    * already running` when called while a script runs (from a host callback),

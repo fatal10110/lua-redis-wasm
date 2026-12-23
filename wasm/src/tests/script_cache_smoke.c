@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /* Runs (or compiles) `script` and returns the reply's type tag. */
 static uint8_t run(PtrLen (*fn)(uint32_t, uint32_t), const char *script, size_t len) {
@@ -68,6 +69,41 @@ static void expect_length(size_t len, char id) {
   assert(length == len - 10);
   free_mem(reply.ptr);
   free(script);
+}
+
+/* Scripts whose functions take much more memory than their bytecode, each in its
+ * own way; the caller frees them. All return an integer. */
+#define SHAPES 5
+static char *shape(int kind) {
+  size_t cap = 512 * 1024;
+  char *script = malloc(cap);
+  assert(script);
+  size_t len = (size_t)snprintf(script, cap, "local up = 1 local t = {} ");
+  for (int i = 0; i < 3000; i++) {
+    const char *format = kind == 0   ? "t[%d] = function() return nil, true, false end "
+                         : kind == 1 ? "t.k%d = 1 "
+                         : kind == 2 ? "t[1] = %d.5 "
+                         : kind == 3 ? "do local v%d = up end "
+                                     : "t[1] = function() local a%d = up return a end ";
+    len += (size_t)snprintf(script + len, cap - len, format, i);
+  }
+  len += (size_t)snprintf(script + len, cap - len, "return 1");
+  assert(len < cap);
+  return script;
+}
+
+/* Takes the free memory below the end of the heap, but for what the last growth
+ * of the heap added. Each block starts with the address of the one before. */
+static void fill_heap(uint32_t *blocks) {
+  for (uint32_t size = 64 * 1024; size >= 64; size /= 8) {
+    void *end = sbrk(0);
+    while (sbrk(0) == end) {
+      uint32_t block = alloc(size);
+      assert(block != 0);
+      *(uint32_t *)(uintptr_t)block = *blocks;
+      *blocks = block;
+    }
+  }
 }
 
 int main(void) {
@@ -163,19 +199,37 @@ int main(void) {
   assert(alloc(UINT32_MAX / 2) == 0);
   assert(alloc(64 * 1024 * 1024) == 0);
   assert(hits("return 1"));
-  uint32_t blocks[64];
-  int used = 0;
-  while (count() > 0) {
-    assert(hits("return 1"));
-    blocks[used] = alloc(1024 * 1024);
-    assert(blocks[used] != 0);
-    memset((void *)(uintptr_t)blocks[used], 0xff, 1024 * 1024);
-    used++;
+  assert(reset() == 0);
+  char *shapes[SHAPES];
+  uint32_t blocks = 0;
+  int runs = 0;
+  int parsed = 0;
+  for (int i = 0; i < SHAPES; i++) {
+    shapes[i] = shape(i);
+    assert(!hits(shapes[i]));
   }
-  assert(used > 32); /* not before the rest of the heap is used */
+  assert(count() == SHAPES);
+  /* With nothing free below, reading each script takes new heap, up to the last
+   * one, for which there is not enough: it is parsed, in the cache's memory. */
+  while (count() > 0) {
+    fill_heap(&blocks);
+    if (count() > 0) {
+      parsed += !hits(shapes[runs % SHAPES]);
+      runs++;
+      assert(count() == SHAPES || count() == 0); /* parsed again, not stored again */
+    }
+  }
+  assert(runs > 2 * SHAPES); /* not before the rest of the heap is used */
+  assert(parsed > 0 && parsed < SHAPES);
+  assert(script_cache_stats().overruns == 0);
+  for (int i = 0; i < SHAPES; i++) {
+    free(shapes[i]);
+  }
   assert(!hits("return 1"));
-  while (used > 0) {
-    free_mem(blocks[--used]);
+  while (blocks) {
+    uint32_t next = *(uint32_t *)(uintptr_t)blocks;
+    free_mem(blocks);
+    blocks = next;
   }
   assert(!hits("return 1"));
   assert(!hits("return 1"));

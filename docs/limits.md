@@ -160,7 +160,9 @@ it, as parsing leaves garbage that a cached script does not.
 - It is in the last 4 MiB of the heap, which are used last. A script that needs
   that memory gets it, in the middle of its run too: the cache is dropped and
   the script goes on. The heap never shrinks, so from then on the engine runs
-  without the cache; only a new engine has one again.
+  without the cache; only a new engine has one again. Shortly before that point
+  a cached script is already parsed again, when making its function from the
+  compiled form could need that memory.
 - `reset()` and `dispose()` empty it. Scripts that fail to compile are not kept.
 
 ## Stack limits

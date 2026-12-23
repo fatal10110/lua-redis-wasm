@@ -45,13 +45,14 @@ typedef struct CacheEntry {
   uint32_t offset; /* in the arena: the script, then the bytecode */
   uint32_t script_len;
   uint32_t code_len;
+  uint32_t load_size; /* see load_memory */
 } CacheEntry;
 
 static CacheEntry g_entries[SCRIPT_CACHE_MAX_ENTRIES]; /* a ring */
 static size_t g_first = 0;                             /* index of the oldest entry */
 static size_t g_count = 0;
-/* Set while the bytecode of an entry is read, when malloc may not take the
- * arena. */
+/* Set while the bytecode of an entry is read, when malloc must not take the
+ * arena (see read_memory). */
 static int g_reading = 0;
 /* Registry reference to undump, created with the VM: pushing a new C closure
  * allocates and so could raise an error outside a protected call. */
@@ -64,9 +65,10 @@ static CacheEntry *entry_at(size_t i) {
 
 #ifdef LUA_REDIS_WASM_TESTING
 static size_t g_hits = 0;
+static size_t g_overruns = 0;
 
 ScriptCacheStats script_cache_stats(void) {
-  ScriptCacheStats stats = {g_count, 0, g_hits};
+  ScriptCacheStats stats = {g_count, 0, g_hits, g_overruns};
   for (size_t i = 0; i < stats.count; i++) {
     const CacheEntry *entry = entry_at(i);
     stats.bytes += entry->script_len + entry->code_len;
@@ -83,10 +85,17 @@ static char *arena(void) {
 void *__real_sbrk(intptr_t increment);
 
 /* malloc's sbrk (linked with --wrap=sbrk), which moves the end of the heap. A
- * request that fails anyway leaves the cache alone. */
+ * request that fails anyway leaves the cache alone. undump keeps the first
+ * branch from being taken: it only stands between a wrong bound and bytecode
+ * overwritten while it is read. Failing here is not harmless, as malloc then
+ * stops extending its last free block (disable_contiguous in dlmalloc.c), and
+ * large blocks that used to fit no longer do. */
 void *__wrap_sbrk(intptr_t increment) {
   char *end = (char *)__real_sbrk(0);
   if (g_reading && (uintptr_t)increment > (uintptr_t)(arena() - end)) {
+#ifdef LUA_REDIS_WASM_TESTING
+    g_overruns++;
+#endif
     return (void *)-1;
   }
   void *old_end = __real_sbrk(increment);
@@ -156,7 +165,64 @@ static size_t make_room(size_t size) {
   return 0;
 }
 
+/* At most what malloc takes for a block of `size` bytes: its header and the
+ * rounding to 16 bytes. */
+static size_t block_memory(size_t size) { return size > 0 ? size + 32 : 0; }
+
+/* The same for a string of the bytecode: the string, luaU_undump's buffer grown
+ * to hold it, and its share of the string table (see STRING_TABLE_MEMORY). */
+#define STRING_TABLE_MEMORY (4 * sizeof(GCObject *))
+static size_t string_memory(const TString *s) {
+  if (!s) {
+    return 0;
+  }
+  size_t size = s->tsv.len + 1;
+  return block_memory(sizeof(TString) + size) + block_memory(size) + STRING_TABLE_MEMORY;
+}
+
+/* At most what luaU_undump allocates for the function, freed blocks included.
+ * Follows LoadFunction in lundump.c. Strings are counted each time they are
+ * used, as in the bytecode, so the sum is within a small factor of its size. */
+static size_t load_memory(const Proto *f) {
+  size_t size = block_memory(sizeof(Proto)) + block_memory(f->sizecode * sizeof(Instruction)) +
+                block_memory(f->sizek * sizeof(TValue)) + block_memory(f->sizep * sizeof(Proto *)) +
+                block_memory(f->sizelineinfo * sizeof(int)) +
+                block_memory(f->sizelocvars * sizeof(LocVar)) +
+                block_memory(f->sizeupvalues * sizeof(TString *)) + string_memory(f->source);
+  for (int i = 0; i < f->sizek; i++) {
+    if (ttisstring(&f->k[i])) {
+      size += string_memory(rawtsvalue(&f->k[i]));
+    }
+  }
+  for (int i = 0; i < f->sizelocvars; i++) {
+    size += string_memory(f->locvars[i].varname);
+  }
+  for (int i = 0; i < f->sizeupvalues; i++) {
+    size += string_memory(f->upvalues[i]);
+  }
+  for (int i = 0; i < f->sizep; i++) {
+    size += load_memory(f->p[i]);
+  }
+  return size;
+}
+
+/* At most how far malloc's heap grows while the entry's bytecode is read, even if
+ * nothing is free below its end.
+ *
+ * - The string table doubles when it holds more strings than slots, so the
+ *   tables of one read add up to less than 4 slots for each string there is at
+ *   the end: STRING_TABLE_MEMORY for each one there is now and each one read.
+ * - Twice the memory, as malloc asks sbrk for a whole block even if its last free
+ *   block has part of it, once a request has failed (disable_contiguous).
+ * - READ_MARGIN is for sbrk's 64 KiB steps, a grown Lua stack, the closure and
+ *   other small blocks. */
+#define READ_MARGIN (128 * 1024)
+static size_t read_memory(lua_State *L, const CacheEntry *entry) {
+  return 2 * (entry->load_size + G(L)->strt.nuse * STRING_TABLE_MEMORY) + READ_MARGIN;
+}
+
 typedef struct UndumpCtx {
+  const CacheEntry *entry;
   const char *code;
   size_t len;
   Mbuffer buff; /* luaU_undump's string buffer; outlives an error */
@@ -171,18 +237,31 @@ static const char *read_code(lua_State *L, void *ud, size_t *size) {
   return *size > 0 ? ctx->code : NULL;
 }
 
-/* Protected body of script_cache_load: returns the function. */
+/* Protected body of script_cache_load: returns the function, or nil if there is
+ * no room to read it. */
 static int undump(lua_State *L) {
   UndumpCtx *ctx = (UndumpCtx *)lua_touserdata(L, 1);
   ZIO z;
+  /* Before the check, as a collection allocates too, and may even drop the cache.
+   * Nothing below collects. */
   luaC_checkGC(L);
+  char *end = (char *)__real_sbrk(0);
+  size_t growth = read_memory(L, ctx->entry);
+  if (g_count == 0 || growth > (size_t)(arena() - end)) {
+    lua_pushnil(L);
+    return 1;
+  }
+  g_reading = 1;
   luaZ_init(L, &z, read_code, ctx);
   Proto *proto = luaU_undump(L, &z, &ctx->buff, "@user_script");
-  /* A main chunk has no upvalues. Nothing collects before cl is on the stack. */
+  /* A main chunk has no upvalues. proto is safe until cl is on the stack. */
   Closure *cl = luaF_newLclosure(L, 0, hvalue(gt(L)));
   cl->l.p = proto;
   setclvalue(L, L->top, cl);
   incr_top(L);
+#ifdef LUA_REDIS_WASM_TESTING
+  g_overruns += (size_t)((char *)__real_sbrk(0) - end) > growth;
+#endif
   return 1;
 }
 
@@ -191,18 +270,15 @@ int script_cache_load(lua_State *L, const char *script, size_t script_len) {
   if (!entry) {
     return 0;
   }
-  UndumpCtx ctx = {arena() + entry->offset + entry->script_len, entry->code_len, {0}};
+  UndumpCtx ctx = {entry, arena() + entry->offset + entry->script_len, entry->code_len, {0}};
   luaZ_initbuffer(L, &ctx.buff);
   lua_rawgeti(L, LUA_REGISTRYINDEX, g_undump_ref);
   lua_pushlightuserdata(L, &ctx);
-  g_reading = 1;
   int status = lua_pcall(L, 1, 1, 0);
   g_reading = 0;
   luaZ_freebuffer(L, &ctx.buff);
-  if (status != 0) {
-    /* Out of memory: the caller parses the script, and may need the arena. */
+  if (status != 0 || lua_isnil(L, -1)) {
     lua_pop(L, 1);
-    script_cache_clear();
     return 0;
   }
 #ifdef LUA_REDIS_WASM_TESTING
@@ -233,6 +309,9 @@ void script_cache_store(lua_State *L, const char *script, size_t script_len) {
   if (script_len > SCRIPT_CACHE_MAX_BYTES || (char *)__real_sbrk(0) > arena()) {
     return;
   }
+  if (find_entry(script, script_len)) {
+    return; /* script_cache_load had no room to read it */
+  }
   lua_dump(L, count_code, &code_len);
   if (code_len > SCRIPT_CACHE_MAX_BYTES - script_len) {
     return;
@@ -248,6 +327,7 @@ void script_cache_store(lua_State *L, const char *script, size_t script_len) {
   entry->offset = (uint32_t)offset;
   entry->script_len = (uint32_t)script_len;
   entry->code_len = (uint32_t)code_len;
+  entry->load_size = (uint32_t)load_memory(clvalue(L->top - 1)->l.p);
 }
 
 void script_cache_open(lua_State *L) {

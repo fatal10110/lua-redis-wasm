@@ -181,3 +181,27 @@ for (const [what, run, expected] of HEAP_CASES) {
     assert.deepEqual(engine.eval(`return '${"0".padStart(16 * 1024, "x")}'`), Buffer.from("0".padStart(16 * 1024, "x")));
   });
 }
+
+// The largest string that fits depends on malloc extending its last free block, which
+// it stops doing for good once a request fails. The heap ends just below the cache
+// when the script is loaded, so loading it from the cache must not run into that.
+for (const [constantKb, argMb] of [
+  [1900, 26.5],
+  [1200, 27.25],
+]) {
+  test(`script cache: a ${constantKb} KB script with ${argMb} MB of ARGV has the same heap left, cached or not`, async () => {
+    const script = `local c = '${"k".repeat(constantKb * 1024)}' local s = string.rep('x', tonumber(ARGV[2])) return #s + #c`;
+    const arg = Buffer.alloc(argMb * MB, 0x61);
+    // All of these fit without a cache; the limit is 1215 KB and 1147 KB.
+    for (const kb of [768, 896, 1024, 1088]) {
+      for (const compileFirst of [false, true]) {
+        const engine = await LuaEngine.createStandalone();
+        if (compileFirst) {
+          assert.equal(engine.compile(script), null);
+        }
+        const reply = engine.evalWithArgs(script, [], [arg, Buffer.from(String(kb * 1024))]);
+        assert.equal(reply, (kb + constantKb) * 1024, `string.rep of ${kb} KB, compiled first: ${compileFirst}`);
+      }
+    }
+  });
+}
