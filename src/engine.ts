@@ -2,30 +2,21 @@
  * @fileoverview Main API for executing Redis Lua scripts in WebAssembly.
  *
  * This module provides the primary API for the redis-lua-wasm package:
- * - `load()` - Async function to load the WASM module
- * - `LuaWasmModule` - Factory for creating engine instances
- * - `LuaEngine` - Executes Lua scripts; `LuaEngine.create()` /
- *   `LuaEngine.createStandalone()` combine load and create
+ * - `LuaEngine` - Executes Lua scripts; created with `LuaEngine.create()` or
+ *   `LuaEngine.createStandalone()`
  * - `LuaWasmEngine` - Deprecated alias of `LuaEngine`
+ * - `load()` / `LuaWasmModule` - Deprecated two-step way to create one engine
  *
  * ## Architecture
  *
- * The API separates async loading from sync execution. The compiled WASM
- * module is cached, so every `load()` after the first only instantiates it:
+ * Creating an engine is async, running scripts is sync. The compiled WASM
+ * module is cached, so every engine after the first only instantiates it:
  *
  * ```
  * ┌─────────────────────────────────────────────────────────────┐
- * │                      load(options)                          │
+ * │ LuaEngine.create(options) / createStandalone(options)       │
  * │  - Async WASM loading                                       │
- * │  - Returns LuaWasmModule                                    │
- * └─────────────────────┬───────────────────────────────────────┘
- *                       │
- *                       ▼
- * ┌─────────────────────────────────────────────────────────────┐
- * │                    LuaWasmModule                            │
- * │  - create(host) → LuaEngine                                 │
- * │  - createStandalone() → LuaEngine                           │
- * │  - One-time use (consumed after create)                     │
+ * │  - One WASM instance per engine                             │
  * └─────────────────────┬───────────────────────────────────────┘
  *                       │
  *                       ▼
@@ -106,11 +97,21 @@ import {
 } from "./helpers.js";
 
 /**
+ * The `LuaEngine` constructor, for `LuaWasmModule` below. The constructor is
+ * private so that the published declarations neither offer it nor name the
+ * internal types it takes; the class's static block hands it out here.
+ */
+let newLuaEngine: (
+  exports: WasmExports,
+  limits: EngineLimits | undefined,
+  handlers: MutableHandlers,
+) => LuaEngine;
+
+/**
  * Lua script execution engine.
  *
  * This class provides methods to evaluate Lua scripts. Instances are created
- * with `LuaEngine.create()` / `LuaEngine.createStandalone()`, or from a
- * `LuaWasmModule` returned by `load()`.
+ * with `LuaEngine.create()` / `LuaEngine.createStandalone()`.
  *
  * Each engine owns its own WASM instance (and linear memory); the compiled
  * WASM module is shared. Call `dispose()` when done with an engine.
@@ -156,10 +157,13 @@ export class LuaEngine {
   private instance: WasmExports | null;
   private handlers: MutableHandlers | null;
 
-  /**
-   * @internal
-   */
-  constructor(
+  static {
+    newLuaEngine = (exports, limits, handlers) =>
+      new LuaEngine(exports, limits, handlers);
+  }
+
+  /** Use `LuaEngine.create()` or `LuaEngine.createStandalone()`. */
+  private constructor(
     exports: WasmExports,
     private limits: EngineLimits | undefined,
     handlers: MutableHandlers,
@@ -170,7 +174,11 @@ export class LuaEngine {
 
   /**
    * Loads the WASM module and creates an engine with full Redis host
-   * integration: `load(options)` followed by `create(options.host)`.
+   * integration. The compiled module is cached, so only the first engine of a
+   * process that uses a given binary reads and compiles it.
+   *
+   * @throws RangeError (rejects) for an invalid limit, `profile` or `compat` value
+   * @throws TypeError (rejects) if `host` is missing or a callback is not a function
    *
    * @example
    * ```typescript
@@ -187,8 +195,10 @@ export class LuaEngine {
   }
 
   /**
-   * Loads the WASM module and creates a standalone engine (no
-   * redis.call/pcall): `load(options)` followed by `createStandalone()`.
+   * Loads the WASM module and creates a standalone engine: `redis.call()` and
+   * `redis.pcall()` return errors. Useful for pure Lua computations and tests.
+   *
+   * @throws RangeError (rejects) for an invalid limit, `profile` or `compat` value
    *
    * @example
    * ```typescript
@@ -973,24 +983,6 @@ function idleHandlers(): Omit<MutableHandlers, "propsFault"> {
 
 const DISPOSED_MESSAGE = "LuaEngine has been disposed; create a new engine";
 
-/**
- * Loaded WASM module that can create engine instances.
- *
- * This class holds a loaded WASM module and provides factory methods
- * to create `LuaEngine` instances. It can only be used once - after
- * calling `create()` or `createStandalone()`, subsequent calls will throw.
- *
- * @example
- * ```typescript
- * const module = await load({ limits: { maxFuel: 1_000_000 } });
- *
- * // Create with Redis host
- * const engine = module.create(myRedisHost);
- *
- * // OR create standalone (no redis.call support)
- * const standalone = module.createStandalone();
- * ```
- */
 // Compatibility flag bits — must match the COMPAT_* macros in wasm/src/runtime.c.
 const COMPAT_PRINT = 0x1;
 const COMPAT_OS = 0x2;
@@ -1177,15 +1169,48 @@ function toU32Limit(value: number | undefined): number {
   return value === undefined ? 0 : Math.min(value, U32_MAX);
 }
 
+/** The `LuaWasmModule` constructor, for `load()` below; see `newLuaEngine`. */
+let newLuaWasmModule: (
+  exports: WasmExports,
+  handlers: MutableHandlers,
+  options: LoadOptions,
+) => LuaWasmModule;
+
+/**
+ * Loaded WASM module that can create one engine.
+ *
+ * Returned by `load()`. The first `create()` (with a valid host) or
+ * `createStandalone()` call uses it up; any later call throws.
+ *
+ * @deprecated Use `LuaEngine.create()` / `LuaEngine.createStandalone()`, which
+ * load the module and create the engine in one step, and
+ * `LuaEngine.defaultWasmPath()` / `LuaEngine.defaultModulePath()` for the paths
+ * of the bundled files. Will be removed in a future major version.
+ *
+ * @example
+ * ```typescript
+ * // Before
+ * const module = await load({ limits: { maxFuel: 1_000_000 } });
+ * const engine = module.create(myRedisHost);
+ * // After
+ * const engine = await LuaEngine.create({
+ *   host: myRedisHost,
+ *   limits: { maxFuel: 1_000_000 },
+ * });
+ * ```
+ */
 export class LuaWasmModule {
   /** Dropped once consumed: from then on only the engine holds them. */
   private exports: WasmExports | null;
   private handlers: MutableHandlers | null;
 
-  /**
-   * @internal
-   */
-  constructor(
+  static {
+    newLuaWasmModule = (exports, handlers, options) =>
+      new LuaWasmModule(exports, handlers, options);
+  }
+
+  /** Use `LuaEngine.create()` or `LuaEngine.createStandalone()`. */
+  private constructor(
     exports: WasmExports,
     handlers: MutableHandlers,
     private options: LoadOptions,
@@ -1231,7 +1256,7 @@ export class LuaWasmModule {
     this.wireHostCallbacks(exports, handlers, host);
     this.initializeLua(exports, handlers);
 
-    return new LuaEngine(exports, this.options.limits, handlers);
+    return newLuaEngine(exports, this.options.limits, handlers);
   }
 
   /**
@@ -1259,11 +1284,13 @@ export class LuaWasmModule {
     this.wireStandaloneCallbacks(handlers);
     this.initializeLua(exports, handlers);
 
-    return new LuaEngine(exports, this.options.limits, handlers);
+    return newLuaEngine(exports, this.options.limits, handlers);
   }
 
   /**
    * Returns the default path to the bundled WASM binary.
+   *
+   * @deprecated Use `LuaEngine.defaultWasmPath()`, which returns the same path.
    */
   static defaultWasmPath(): string {
     return defaultWasmPath();
@@ -1271,6 +1298,8 @@ export class LuaWasmModule {
 
   /**
    * Returns the default path to the bundled Emscripten JS module.
+   *
+   * @deprecated Use `LuaEngine.defaultModulePath()`, which returns the same path.
    */
   static defaultModulePath(): string {
     return defaultModulePath();
@@ -1358,26 +1387,17 @@ export class LuaWasmModule {
 }
 
 /**
- * Loads the WASM module and returns a LuaWasmModule for creating engines.
+ * Loads the WASM module and returns a `LuaWasmModule`, which can create one
+ * engine.
  *
- * This is the main entry point for the package. It handles async WASM loading
- * and returns a module that can be used to create engine instances synchronously.
+ * @deprecated Use `LuaEngine.create({ ...options, host })` instead of
+ * `load(options)` and `module.create(host)`, and
+ * `LuaEngine.createStandalone(options)` instead of `load(options)` and
+ * `module.createStandalone()`. Will be removed in a future major version.
  *
  * @param options - Optional configuration for paths and limits
  * @returns Promise resolving to a LuaWasmModule
- *
- * @example
- * ```typescript
- * // Basic usage
- * const module = await load();
- * const engine = module.create(myRedisHost);
- *
- * // With options
- * const module = await load({
- *   limits: { maxFuel: 10_000_000 },
- *   wasmPath: "/custom/path/to/redis_lua.wasm"
- * });
- * ```
+ * @throws RangeError (rejects) for an invalid limit, `profile` or `compat` value
  */
 export async function load(options: LoadOptions = {}): Promise<LuaWasmModule> {
   validateLimits(options.limits);
@@ -1436,7 +1456,7 @@ export async function load(options: LoadOptions = {}): Promise<LuaWasmModule> {
   handlers.propCall = (id: number, args: RedisPropArg[]): ReplyValue | void =>
     withCallContext(exports, "redisProps", (ctx) => propFunctions[id](args, ctx));
 
-  return new LuaWasmModule(exports, handlers, options);
+  return newLuaWasmModule(exports, handlers, options);
 }
 
 /**

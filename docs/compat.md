@@ -29,10 +29,10 @@
 
 ## Compatibility Profiles
 
-The `profile` option (`load()`, `LuaEngine.create`, `LuaEngine.createStandalone`)
-selects the Lua sandbox behaviors that differ across Redis/Valkey versions, and
-`compat` overrides single flags on top of it. The engine passes them to the WASM
-module as a bitmask (`set_compat`):
+The `profile` option (of `LuaEngine.create`, `LuaEngine.createStandalone` and the
+deprecated `load()`) selects the Lua sandbox behaviors that differ across
+Redis/Valkey versions, and `compat` overrides single flags on top of it. The
+engine passes them to the WASM module as a bitmask (`set_compat`):
 
 | Flag (`compat` key) | WASM bit | `redis-6.2` | `redis-7.0` / `redis-7.2` | `redis-7.4` / `redis-8.0` | `valkey-8.0` / `valkey-9.0` | no profile |
 |---|---|---|---|---|---|---|
@@ -48,7 +48,7 @@ module as a bitmask (`set_compat`):
 | `%.17g` number arguments (`numberArgFormat: "%.17g"`) | `0x200` | on | `redis-7.0` only | off | off | off |
 | shortest number arguments, integers too (`numberArgFormat: "shortest-no-int"`) | `0x400` | off | off | off | off | off |
 
-`load()`, and so `LuaEngine.create` and `LuaEngine.createStandalone`, throw a
+`LuaEngine.create`, `LuaEngine.createStandalone` and `load()` throw a
 `RangeError` for an unknown `profile`, a flag that is not a boolean and an unknown
 `numberArgFormat`. `undefined` means "not set": `profile: undefined` is no profile,
 and a `compat` key set to `undefined` keeps the profile's value.

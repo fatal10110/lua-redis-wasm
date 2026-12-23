@@ -1,7 +1,7 @@
 /**
  * Engine lifecycle: the compiled WASM module is cached across load() calls
  * while every engine gets its own instance; LuaEngine.create/createStandalone;
- * reset(); dispose(); the deprecated LuaWasmEngine alias.
+ * reset(); dispose(); the deprecated LuaWasmEngine alias and load().
  */
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -11,7 +11,7 @@ import v8 from "node:v8";
 import vm from "node:vm";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { load, LuaEngine, LuaWasmEngine, WasmFault } from "../src/index.js";
+import { load, LuaEngine, LuaWasmEngine, LuaWasmModule, WasmFault } from "../src/index.js";
 import type { RedisHost, ReplyValue } from "../src/types.js";
 import type { WasmExports } from "../src/loader-core.js";
 
@@ -184,6 +184,29 @@ test("lifecycle: LuaWasmEngine is a deprecated alias of LuaEngine", async () => 
     assert.ok(at > 0, declaration);
     const doc = source.slice(source.lastIndexOf("/**", at), at);
     assert.match(doc, /^\/\*\*[\s\S]*@deprecated[\s\S]*\*\/\s*$/, declaration);
+  }
+});
+
+test("lifecycle: load() and LuaWasmModule are deprecated but work as before, silently", async (t) => {
+  const warnings = [
+    t.mock.method(process, "emitWarning", () => {}),
+    t.mock.method(console, "warn", () => {}),
+  ];
+
+  const hosted = (await load({ limits: { maxFuel: 1_000_000 } })).create(host());
+  assert.ok(hosted instanceof LuaEngine);
+  assert.deepEqual(hosted.eval("return redis.call('PING')"), { ok: Buffer.from("OK") });
+  assert.deepEqual(hosted.getLimits(), { maxFuel: 1_000_000 });
+  const module = await load();
+  assert.ok(module instanceof LuaWasmModule);
+  assert.equal(module.createStandalone().eval("return 1"), 1);
+
+  // The documented replacements return the same paths.
+  assert.equal(LuaWasmModule.defaultWasmPath(), LuaEngine.defaultWasmPath());
+  assert.equal(LuaWasmModule.defaultModulePath(), LuaEngine.defaultModulePath());
+
+  for (const warning of warnings) {
+    assert.equal(warning.mock.callCount(), 0);
   }
 });
 

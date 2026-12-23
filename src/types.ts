@@ -10,55 +10,6 @@
  */
 
 /**
- * Redis-compatible reply value type.
- *
- * This type represents all possible return values from Lua scripts and
- * Redis commands, matching the Redis protocol:
- *
- * - `null` - Lua nil / Redis null bulk reply
- * - `number` - Integer within JavaScript safe integer range
- * - `bigint` - Integer outside safe range (uses BigInt)
- * - `boolean` - RESP3 boolean reply
- * - `Buffer` - Bulk string (binary-safe bytes)
- * - `{ ok: Buffer }` - Status reply (Redis +OK style)
- * - `{ err: Buffer; code?: Buffer }` - Error reply (Redis -ERR style). `err` is
- *   the message; `code` is the optional leading error code (e.g. `WRONGTYPE`).
- *   On decode the code is split out of the wire payload; on encode it is
- *   prepended back. When `code` is omitted the message is used verbatim. A
- *   script-aborting string error always has `code` `ERR` and its whole message
- *   as `err`, a leading `ERR` included (`error('ERR x', 0)` → `err` `ERR x`),
- *   as Redis sends `-ERR <message>`. In the
- *   Redis 7 error model (`compat.tableErrors`) a table error's `err` is split
- *   like an error reply, with no `code` when it has none
- *   (`error({err='boom'})`, which Redis 7 sends as `-boom`); in the Redis 6.2
- *   model every script error has `code` `ERR`, and one for a table is Redis
- *   6.2's error handler failing on it (see `ReplyErrorMeta.source`).
- * - `{ double: number }` - RESP3 double reply
- * - `{ big_number: Buffer }` - RESP3 big number reply
- * - `{ verbatim_string: { format: Buffer; string: Buffer } }` - RESP3 verbatim string
- * - `{ map: [ReplyValue, ReplyValue][] }` - RESP3 map reply
- * - `{ set: ReplyValue[] }` - RESP3 set reply
- * - `ReplyValue[]` - Array of nested values
- *
- * @example
- * ```typescript
- * // Integer reply
- * const count: ReplyValue = 42;
- *
- * // Bulk string reply
- * const data: ReplyValue = Buffer.from("hello");
- *
- * // Status reply
- * const ok: ReplyValue = { ok: Buffer.from("OK") };
- *
- * // Error reply
- * const err: ReplyValue = { err: Buffer.from("ERR unknown command") };
- *
- * // Array reply
- * const arr: ReplyValue = [1, Buffer.from("a"), null];
- * ```
- */
-/**
  * Machine-readable detail attached to every script-aborting error reply. The
  * engine composes NO user-facing prose; it classifies the error and lets the
  * host pick the wording (which for these is Redis-version-specific).
@@ -122,12 +73,55 @@ export type ReplyErrorMeta = {
 export type ReplyError = { err: Buffer; code?: Buffer; meta?: ReplyErrorMeta };
 
 /**
- * A Redis reply, as the host's callbacks return it and `eval` returns it.
+ * A Redis reply, as the host's callbacks return it and `eval` returns it:
+ *
+ * - `null` - Lua nil / Redis null bulk reply
+ * - `number` - Integer within JavaScript safe integer range
+ * - `bigint` - Integer outside safe range (uses BigInt)
+ * - `boolean` - RESP3 boolean reply
+ * - `Buffer` - Bulk string (binary-safe bytes)
+ * - `{ ok: Buffer }` - Status reply (Redis +OK style)
+ * - `{ err: Buffer; code?: Buffer }` - Error reply (Redis -ERR style). `err` is
+ *   the message; `code` is the optional leading error code (e.g. `WRONGTYPE`).
+ *   On decode the code is split out of the wire payload; on encode it is
+ *   prepended back. When `code` is omitted the message is used verbatim. A
+ *   script-aborting string error always has `code` `ERR` and its whole message
+ *   as `err`, a leading `ERR` included (`error('ERR x', 0)` → `err` `ERR x`),
+ *   as Redis sends `-ERR <message>`. In the
+ *   Redis 7 error model (`compat.tableErrors`) a table error's `err` is split
+ *   like an error reply, with no `code` when it has none
+ *   (`error({err='boom'})`, which Redis 7 sends as `-boom`); in the Redis 6.2
+ *   model every script error has `code` `ERR`, and one for a table is Redis
+ *   6.2's error handler failing on it (see `ReplyErrorMeta.source`).
+ * - `{ double: number }` - RESP3 double reply
+ * - `{ big_number: Buffer }` - RESP3 big number reply
+ * - `{ verbatim_string: { format: Buffer; string: Buffer } }` - RESP3 verbatim string
+ * - `{ map: [ReplyValue, ReplyValue][] }` - RESP3 map reply
+ * - `{ set: ReplyValue[] }` - RESP3 set reply
+ * - `ReplyValue[]` - Array of nested values
  *
  * A `number` or `bigint` is an integer reply, so it must be an integer in the
  * signed 64-bit range. Return any other number (`1.5`, `NaN`, `Infinity`, `1e300`)
  * as a `Buffer` with its text, like Redis's `INCRBYFLOAT`, or as `{ double }`.
  * Anything else is a malformed reply and fails the command.
+ *
+ * @example
+ * ```typescript
+ * // Integer reply
+ * const count: ReplyValue = 42;
+ *
+ * // Bulk string reply
+ * const data: ReplyValue = Buffer.from("hello");
+ *
+ * // Status reply
+ * const ok: ReplyValue = { ok: Buffer.from("OK") };
+ *
+ * // Error reply
+ * const err: ReplyValue = { err: Buffer.from("ERR unknown command") };
+ *
+ * // Array reply
+ * const arr: ReplyValue = [1, Buffer.from("a"), null];
+ * ```
  */
 export type ReplyValue =
   | null
@@ -342,8 +336,8 @@ export type RedisProps = Record<string, RedisProp>;
  * All limits are optional and enforced by the WASM runtime. An unset (or 0)
  * `maxReplyBytes` / `maxArgBytes` is not enforced; an unset (or 0) `maxFuel`
  * means the default budget of 10,000,000 instructions (the fuel limit cannot
- * be disabled). Values must be non-negative integers (`load()`
- * throws a RangeError for negative, fractional, non-finite or non-numeric
+ * be disabled). Values must be non-negative integers (creating an
+ * engine throws a RangeError for negative, fractional, non-finite or non-numeric
  * values); values above 2^32 - 1 are capped to it.
  *
  * @example
@@ -388,7 +382,7 @@ export type EngineLimits = {
  * valkey-9.0 differs from valkey-8.0 only in how it reads a `#!lua` shebang line.
  * Use {@link CompatOverrides} to tweak a single flag.
  * The profile also selects the version's `redis.log` error wording, which has
- * no override. An unknown profile makes `load()` throw a `RangeError`.
+ * no override. Creating an engine with an unknown profile throws a `RangeError`.
  */
 export type CompatProfile =
   | "redis-6.2"
@@ -416,8 +410,8 @@ export type NumberArgFormat = "%.17g" | "shortest-no-int" | "shortest";
  * Fine-grained overrides for the compatibility profile, merged over the
  * selected {@link CompatProfile} (or the default). These are the Lua behaviors
  * that differ across Redis 6.2-8.x and Valkey. A key that is `undefined` is not
- * overridden; any other value of the wrong type makes `load()` throw a
- * `RangeError`.
+ * overridden; creating an engine with any other value of the wrong type throws
+ * a `RangeError`.
  */
 export type CompatOverrides = {
   /** Keep the Lua `print` global. Only Redis 6.2 did. Default: false. */
@@ -453,8 +447,8 @@ export type CompatOverrides = {
   shebang?: boolean;
   /**
    * Format of number arguments to `redis.call` / `redis.pcall`, see
-   * {@link NumberArgFormat}. An unknown value makes `load()` throw a
-   * `RangeError`. Default: `"%.17g"` with the `redis-6.2` and `redis-7.0`
+   * {@link NumberArgFormat}. Creating an engine with an unknown value throws
+   * a `RangeError`. Default: `"%.17g"` with the `redis-6.2` and `redis-7.0`
    * profiles, `"shortest"` otherwise.
    */
   numberArgFormat?: NumberArgFormat;
@@ -470,6 +464,51 @@ export type ScriptFlag =
   | "allow-stale"
   | "no-cluster"
   | "allow-cross-slot-keys";
+
+/**
+ * Options for loading the WASM module and configuring the engine: everything
+ * `LuaEngine.create` and `LuaEngine.createStandalone` have in common. The
+ * deprecated `load()` takes them too.
+ */
+export type LoadOptions = {
+  /**
+   * Optional location of the WASM binary file: a filesystem path or `file://`
+   * URL in Node, a URL in the browser. Uses the bundled file if not provided.
+   * The file is read and compiled once per process; later loads reuse it.
+   */
+  wasmPath?: string;
+
+  /**
+   * Optional pre-loaded WASM binary (e.g. `await response.arrayBuffer()`).
+   * Takes precedence over wasmPath. Compiled once per object: pass the same
+   * one again to reuse it (do not mutate it).
+   */
+  wasmBytes?: Uint8Array | ArrayBuffer;
+
+  /**
+   * Optional path to the Emscripten JS module (`redis_lua.mjs`). Uses the
+   * bundled file if not provided.
+   */
+  modulePath?: string;
+
+  /** Optional resource limits. */
+  limits?: EngineLimits;
+
+  /** Optional host-injected `redis.*` props (constants and simple stubs). */
+  redisProps?: RedisProps;
+
+  /**
+   * Redis/Valkey version whose Lua sandbox behavior to emulate. Default:
+   * ≈ valkey-8.0, except that the `redis.log` and `redis.setresp` arity errors
+   * say `redis.` (Redis wording) instead of `server.`, and a bad `redis.call` /
+   * `redis.pcall` argument says "Lua redis lib command arguments ..." (Redis
+   * wording).
+   */
+  profile?: CompatProfile;
+
+  /** Per-flag compatibility overrides, merged over `profile` (or the default). */
+  compat?: CompatOverrides;
+};
 
 /**
  * Configuration options for `LuaEngine.create` (an engine with host integration).
@@ -488,44 +527,9 @@ export type ScriptFlag =
  * const engine = await LuaEngine.create(options);
  * ```
  */
-export type EngineOptions = {
+export type EngineOptions = LoadOptions & {
   /** Required host interface for redis.call/pcall/log. */
   host: RedisHost;
-
-  /**
-   * Optional location of the WASM binary file: a filesystem path or `file://`
-   * URL in Node, a URL in the browser. Uses the bundled file if not provided.
-   * The file is read and compiled once per process; later loads reuse it.
-   */
-  wasmPath?: string;
-
-  /**
-   * Optional pre-loaded WASM binary (e.g. `await response.arrayBuffer()`).
-   * Takes precedence over wasmPath. Compiled once per object: pass the same
-   * one again to reuse it (do not mutate it).
-   */
-  wasmBytes?: Uint8Array | ArrayBuffer;
-
-  /** Optional path to the Emscripten JS module. Uses bundled module if not provided. */
-  modulePath?: string;
-
-  /** Optional resource limits. */
-  limits?: EngineLimits;
-
-  /** Optional host-injected `redis.*` props (constants and simple stubs). */
-  redisProps?: RedisProps;
-
-  /**
-   * Redis/Valkey version whose Lua sandbox behavior to emulate. Default:
-   * ≈ valkey-8.0, except that the `redis.log` and `redis.setresp` arity errors
-   * say `redis.` (Redis wording) instead of `server.`, and a bad `redis.call` /
-   * `redis.pcall` argument says "Lua redis lib command arguments ..." (Redis
-   * wording).
-   */
-  profile?: CompatProfile;
-
-  /** Per-flag compatibility overrides, merged over `profile` (or the default). */
-  compat?: CompatOverrides;
 };
 
 /**
@@ -544,91 +548,4 @@ export type EngineOptions = {
  * engine.eval("redis.call('PING')");    // Returns error
  * ```
  */
-export type StandaloneOptions = {
-  /**
-   * Optional location of the WASM binary file: a filesystem path or `file://`
-   * URL in Node, a URL in the browser. Uses the bundled file if not provided.
-   * The file is read and compiled once per process; later loads reuse it.
-   */
-  wasmPath?: string;
-
-  /**
-   * Optional pre-loaded WASM binary (e.g. `await response.arrayBuffer()`).
-   * Takes precedence over wasmPath. Compiled once per object: pass the same
-   * one again to reuse it (do not mutate it).
-   */
-  wasmBytes?: Uint8Array | ArrayBuffer;
-
-  /** Optional path to the Emscripten JS module. */
-  modulePath?: string;
-
-  /** Optional resource limits. */
-  limits?: EngineLimits;
-
-  /** Optional host-injected `redis.*` props (constants and simple stubs). */
-  redisProps?: RedisProps;
-
-  /**
-   * Redis/Valkey version whose Lua sandbox behavior to emulate. Default:
-   * ≈ valkey-8.0, except that the `redis.log` and `redis.setresp` arity errors
-   * say `redis.` (Redis wording) instead of `server.`, and a bad `redis.call` /
-   * `redis.pcall` argument says "Lua redis lib command arguments ..." (Redis
-   * wording).
-   */
-  profile?: CompatProfile;
-
-  /** Per-flag compatibility overrides, merged over `profile` (or the default). */
-  compat?: CompatOverrides;
-};
-
-/**
- * Configuration options for loading the WASM module.
- *
- * These options control how the WASM binary is located and loaded.
- * The returned LuaWasmModule can then be used to create engine instances.
- *
- * @example
- * ```typescript
- * const module = await load({
- *   limits: { maxFuel: 1_000_000 }
- * });
- *
- * const engine = module.create(myRedisHost);
- * ```
- */
-export type LoadOptions = {
-  /**
-   * Optional location of the WASM binary file: a filesystem path or `file://`
-   * URL in Node, a URL in the browser. Uses the bundled file if not provided.
-   * The file is read and compiled once per process; later loads reuse it.
-   */
-  wasmPath?: string;
-
-  /**
-   * Optional pre-loaded WASM binary (e.g. `await response.arrayBuffer()`).
-   * Takes precedence over wasmPath. Compiled once per object: pass the same
-   * one again to reuse it (do not mutate it).
-   */
-  wasmBytes?: Uint8Array | ArrayBuffer;
-
-  /** Optional path to the Emscripten JS module. */
-  modulePath?: string;
-
-  /** Optional resource limits applied to all engines created from this module. */
-  limits?: EngineLimits;
-
-  /** Optional host-injected `redis.*` props (constants and simple stubs). */
-  redisProps?: RedisProps;
-
-  /**
-   * Redis/Valkey version whose Lua sandbox behavior to emulate. Default:
-   * ≈ valkey-8.0, except that the `redis.log` and `redis.setresp` arity errors
-   * say `redis.` (Redis wording) instead of `server.`, and a bad `redis.call` /
-   * `redis.pcall` argument says "Lua redis lib command arguments ..." (Redis
-   * wording).
-   */
-  profile?: CompatProfile;
-
-  /** Per-flag compatibility overrides, merged over `profile` (or the default). */
-  compat?: CompatOverrides;
-};
+export type StandaloneOptions = LoadOptions;

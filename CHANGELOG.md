@@ -56,8 +56,27 @@ These inputs were accepted before and now throw when the engine is created:
   undefined`. `onSetResp` may be left out or `undefined`, but not `null`. Before,
   the script that called the missing callback got a JavaScript error message.
 
+This changes the type declarations only:
+
+- **The constructors of `LuaEngine` and `LuaWasmModule` are `private`** (#126).
+  They were marked internal, but `index.d.ts` declared them as public, with the
+  internal types they take. Create engines with `LuaEngine.create` or
+  `LuaEngine.createStandalone`. TypeScript now also rejects a class that extends
+  either one, and `InstanceType<typeof LuaEngine>`; write `LuaEngine` for that.
+
+### Deprecated
+
+- **`load()` and `LuaWasmModule`** (#119): use `LuaEngine.create` or
+  `LuaEngine.createStandalone`, which take the same options, and
+  `LuaEngine.defaultWasmPath()` / `LuaEngine.defaultModulePath()`. A module could
+  only ever create one engine. Both still work as before, without a runtime
+  warning, and will be removed in a future major version. See the
+  [README](README.md#replace-load-deprecated).
+
 ### Fixed
 
+- **`index.d.ts` documents `ReplyValue` and `LuaWasmModule`** (#126), and the
+  package no longer contains the unused per-module `.d.ts` and `.d.ts.map` files.
 - **A `compat` key set to `undefined`** (#108) keeps the profile's value. Before,
   it turned the flag off.
 - **`decodeReplyBuffer` throws `ERR reply decoding failed` for a truncated bulk,
