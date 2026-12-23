@@ -39,6 +39,10 @@ A change to the left column is incomplete without the right one.
 | Public API | JSDoc, `src/index.ts`, the README (guide and API table) |
 | Anything a user can notice | `CHANGELOG.md` under `[Unreleased]` |
 
+`test/shared-constants.test.ts` compares the constants that C and TypeScript both define (compat bits,
+reply tags, script error and script flags, redisProps kinds and value types, the ABI version) and fails
+when one side is missing one. A new group of them needs its name prefix in that test.
+
 ## Comparing with real servers
 
 Two scripts next to this file print the reply of every supported version. Paths are relative to

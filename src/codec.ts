@@ -211,7 +211,11 @@ export function failureErrorReply(message: Buffer): { err: Buffer; code: Buffer 
   return { err, code: code ?? Buffer.from("ERR", "utf8") };
 }
 
-/** Tests whether `buffer[0, end)` matches the Redis error-code shape `[A-Z][A-Z0-9]*`. */
+/**
+ * Tests whether `buffer[0, end)` matches the Redis error-code shape
+ * `[A-Z][A-Z0-9]*`. The same rule as `has_error_code` in wasm/src/redis_api.c
+ * (compared by test/shared-constants.test.ts).
+ */
 function isErrorCode(buffer: Buffer, end: number): boolean {
   if (buffer[0] < 0x41 || buffer[0] > 0x5a) {
     return false;

@@ -15,7 +15,8 @@
 
 /**
  * The newest ABI version of a WASM binary this package can talk to. Must match
- * REDIS_LUA_WASM_ABI_VERSION in wasm/include/abi.h (see docs/abi.md, Versioning).
+ * REDIS_LUA_WASM_ABI_VERSION in wasm/include/abi.h (see docs/abi.md, Versioning;
+ * checked by test/shared-constants.test.ts).
  */
 export const SUPPORTED_ABI_VERSION = 6;
 
