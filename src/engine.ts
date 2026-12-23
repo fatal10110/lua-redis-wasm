@@ -178,6 +178,8 @@ export class LuaEngine {
    * process that uses a given binary reads and compiles it.
    *
    * @throws RangeError (rejects) for an invalid limit, `profile` or `compat` value
+   * @throws Error (rejects) if the WASM binary cannot be loaded, or has a newer ABI
+   *   version than this package supports
    * @throws TypeError (rejects) if `host` is missing or a callback is not a function
    *
    * @example
@@ -199,6 +201,8 @@ export class LuaEngine {
    * `redis.pcall()` return errors. Useful for pure Lua computations and tests.
    *
    * @throws RangeError (rejects) for an invalid limit, `profile` or `compat` value
+   * @throws Error (rejects) if the WASM binary cannot be loaded, or has a newer ABI
+   *   version than this package supports
    *
    * @example
    * ```typescript
@@ -1398,6 +1402,8 @@ export class LuaWasmModule {
  * @param options - Optional configuration for paths and limits
  * @returns Promise resolving to a LuaWasmModule
  * @throws RangeError (rejects) for an invalid limit, `profile` or `compat` value
+ * @throws Error (rejects) if the WASM binary cannot be loaded, or has a newer ABI
+ *   version than this package supports
  */
 export async function load(options: LoadOptions = {}): Promise<LuaWasmModule> {
   validateLimits(options.limits);

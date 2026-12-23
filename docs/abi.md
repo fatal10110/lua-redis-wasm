@@ -187,6 +187,11 @@ and the C side raises them as ordinary Lua errors.
 ## WASM Exports
 The WASM module exports the following functions:
 
+- `abi_version() -> int`
+  - Returns the ABI version of the binary (see [Versioning](#versioning)).
+    Works at any time, without a VM. Its name and signature never change, so
+    that every loader can ask any binary.
+
 - `init() -> int`
   - Initializes the Lua VM and preloads modules. Returns 0, or -1 while an
     eval is active or when the VM could not be built.
@@ -313,7 +318,7 @@ A function (kind 1) with vtype 0 to 3 ignores its arguments and returns the valu
     format of number arguments (see [compat.md](compat.md#number-arguments)); a
     module that does not know them ignores them. The script error flag
     `SCRIPT_ERROR_HANDLER` (`0x08`); a module that does not know it never sets
-    it.
+    it. The `abi_version` export, for the check below.
   - 5: the `script_flags` export. With compat flag `0x80`, `eval`,
     `eval_with_args` and `compile` skip a `#!lua` shebang line, and reply with a
     plain error (0x05) when it is bad.
@@ -323,4 +328,15 @@ A function (kind 1) with vtype 0 to 3 ignores its arguments and returns the valu
     fields of their own, and its message is the Redis-worded one.
   - 2: the script error (0x06) payload carries a `flags` byte after `line`.
   - 1: `host_redis_log`/`host_redis_setresp` return a failure `ptr_len`.
-- Breaking changes require incrementing ABI version and updating `abi.h`.
+- Breaking changes require incrementing ABI version and updating `abi.h`,
+  together with `SUPPORTED_ABI_VERSION` in `src/loader-core.ts`.
+- When a binary is loaded, the loader calls `abi_version` before any other
+  export:
+  - a version newer than `SUPPORTED_ABI_VERSION` is rejected: creating the
+    engine throws an `Error` that names both versions;
+  - an older version is accepted, and so is a binary without the export (built
+    before it existed). The engine detects the optional exports such a binary
+    lacks, but does not translate an older encoding.
+- The check needs an instance, so a newer binary with an import that this
+  package does not provide fails to instantiate instead (`Failed to instantiate
+  redis_lua.wasm: ...`).
