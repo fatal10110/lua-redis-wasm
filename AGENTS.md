@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This file provides guidance to Codex (Codex.ai/code) when working with code in this repository.
+This file provides guidance to coding agents working with code in this repository. `CLAUDE.md` imports it, so edit only this file.
 
 ## Project Overview
 
@@ -17,10 +17,11 @@ npm run build:ts        # TypeScript only (faster for TS changes)
 npm run build:wasm      # WASM only (in Docker; the image has Emscripten)
 npm run smoke           # Native C smoke tests (Docker)
 
-# Lint and format (CI runs lint and format:check)
+# Lint, format and type check (CI runs lint, format:check and typecheck)
 npm run lint            # ESLint
 npm run format          # Prettier, rewrites files
 npm run format:check    # Prettier, check only
+npm run typecheck       # tsc over src/ and test/
 
 # Test
 npm test                # All tests; rebuilds WASM but not dist/, so run build:ts first (else the browser-bundle test is skipped or stale)
@@ -40,26 +41,24 @@ Application → Public API (engine.ts) → Loader (loader.ts) → Emscripten Glu
 
 ### Layer Responsibilities
 
-- **src/engine.ts** - Core API: `LuaEngine` (evaluation, compile-only check `compile()`, `reset()`/`dispose()`, static `create`/`createStandalone` convenience factories), `LuaWasmModule` (factory), `load()` (builds the host import table), `LuaWasmEngine` (deprecated alias of `LuaEngine`, to be removed in a future major)
+- **src/engine.ts** - Core API: `LuaEngine` (evaluation, compile-only check `compile()`, `reset()`/`dispose()`, static `create`/`createStandalone` convenience factories), `load()` (builds the host import table) and the `LuaWasmModule` factory it returns, both deprecated as public API, `LuaWasmEngine` (deprecated alias of `LuaEngine`). The deprecated names are to be removed in a future major
 - **src/compat.ts** - Compat profile tables, `compat` validation, resolution to the WASM flag bits
 - **src/host-imports.ts** - Host import guards (exceptions become return values), `redis.call` context, swappable handlers
 - **src/script-error.ts** - Error reply (`err`, `code`, `meta`) of a script that was aborted
-- **src/loader.ts** / **src/loader.browser.ts** / **src/loader-core.ts** - WASM module loading (compiled module cached per process), host import injection
+- **src/loader.ts** / **src/loader.browser.ts** / **src/loader-core.ts** - WASM module loading (compiled module cached per process), host import injection, ABI version check
 - **src/codec.ts** - Binary encoding/decoding for ABI (reply values, argument arrays)
 - **src/helpers.ts** - WASM memory operations, ABI helpers, SHA1
 - **src/types.ts** - TypeScript types (`ReplyValue`, `RedisHost`, `EngineLimits`, `CompatProfile`, `CompatOverrides`)
 - **wasm/src/runtime.c** - Lua VM initialization, script execution, fuel limiting
 - **wasm/src/redis_api.c** - Lua bindings for redis.call/pcall/log/sha1hex/error_reply/status_reply/setresp
+- **wasm/src/script_cache.c** - Cache of compiled scripts (bytecode in the last 4 MiB of the WASM memory)
+- **wasm/src/shebang.c** - Parsing of the `#!lua flags=...` line
+- **wasm/src/byte_buffer.c** - Growable buffer shared by the reply and argument encoders
+- **wasm/src/lua_string_checked.c**, **lua_cjson_checked.c**, **lua_cmsgpack_checked.c** - Wrappers that compile the vendored libraries with added checks
 
-### Dual API Design
+### Public API
 
 ```typescript
-// Modular API (fine-grained control)
-const module = await load(options);
-const engine = module.create(host);
-engine.eval(script);
-
-// Convenience API (simpler)
 const engine = await LuaEngine.create({ host, limits });
 engine.eval(script);
 
@@ -67,7 +66,8 @@ engine.compile(script); // null, or the compile error eval would give (for SCRIP
 engine.reset();   // fresh Lua VM, same limits/compat/props/host
 engine.dispose(); // close the VM and drop the WASM instance
 
-// LuaWasmEngine is a deprecated alias of LuaEngine (to be removed in a future major)
+// Deprecated, to be removed in a future major: load() with module.create(host),
+// and LuaWasmEngine, an alias of LuaEngine
 ```
 
 ### Binary Protocol (ABI)
@@ -93,7 +93,7 @@ type RedisHost = {
 
 ## Key Patterns
 
-- **Module is one-time use**: After `create()` or `createStandalone()`, the module cannot create another engine (it hands its instance to the engine); the compiled `WebAssembly.Module` is cached, so another `load()` only instantiates
+- **Module is one-time use** (deprecated `load()` API): After `create()` or `createStandalone()`, the module cannot create another engine (it hands its instance to the engine); the compiled `WebAssembly.Module` is cached, so another `load()` only instantiates
 - **Lifecycle**: `reset()`/`dispose()` are refused while a script runs (from a host callback); after `dispose()` every eval/compile/reset throws
 - **Binary-safe throughout**: All data flows as Buffers, never strings (except intentional UTF-8 for commands)
 - **sret ABI**: `PtrLen`-returning exports/imports take a leading struct-return pointer; the engine writes/reads the 8-byte result there

@@ -86,7 +86,7 @@ Closes #<N>
 
 Verification:
 - `docker-build.sh` / `docker-test.sh`: <result>
-- `npx tsc --noEmit`, `npm run build:ts`: <result>
+- `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run build:ts`: <result>
 - `npm run test:skip-wasm`: <passed>/<total>
 
 ## Notes

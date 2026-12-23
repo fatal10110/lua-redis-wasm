@@ -417,7 +417,8 @@ options to replace them:
 - `wasmBytes` passes the binary directly (`Uint8Array` or `ArrayBuffer`).
 - `modulePath` points at the matching `redis_lua.mjs` glue.
 
-Use binaries built from the same release as the package.
+Use binaries built from the same release as the package. A binary with a newer ABI
+version than the package supports is rejected when the engine is created.
 `LuaEngine.defaultWasmPath()` and `LuaEngine.defaultModulePath()` return the
 location of the bundled files, for example to copy or serve them.
 
@@ -632,6 +633,10 @@ npm run build:ts        # TypeScript only
 npm test                # rebuild the WASM, then run all tests
 npm run test:skip-wasm  # run all tests against the current WASM build
 npm run smoke           # native C smoke tests (Docker)
+
+npm run typecheck       # type-check src/ and test/
+npm run lint            # ESLint
+npm run format          # format with Prettier (format:check only checks)
 
 # a single test file
 node --test --test-timeout=60000 --import tsx test/engine.test.ts

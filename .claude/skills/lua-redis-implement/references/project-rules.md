@@ -1,7 +1,7 @@
 # Project rules
 
 The rules a change to lua-redis-wasm is written and reviewed against. `lua-redis-implement`,
-`lua-redis-review` and `lua-redis-fix-comments` cite them by ID. `CLAUDE.md` explains the
+`lua-redis-review` and `lua-redis-fix-comments` cite them by ID. `AGENTS.md` explains the
 architecture; the files in `docs/` are the specs. Where this file and a spec disagree, the spec wins.
 
 ## Hard rules
@@ -64,14 +64,16 @@ and `meta`, and the host adds the wording and the `script: <sha>, on @user_scrip
 
 ## Verification
 
-The steps of `.github/workflows/ci.yml`, plus the type check:
+The steps of `.github/workflows/ci.yml`:
 
 ```bash
 git submodule update --init --depth 1   # once per checkout
 npm ci                                  # once per checkout
 ./wasm/build/docker-build.sh            # after any change in wasm/ (seconds, once the image is pulled)
 ./wasm/build/docker-test.sh             # native smoke tests, after any change in wasm/
-npx tsc --noEmit
+npm run lint
+npm run format:check                    # `npm run format` fixes what it reports
+npm run typecheck                       # src/ and test/
 npm run build:ts                        # before the tests: they check the built browser bundle
 npm run test:skip-wasm
 ```
