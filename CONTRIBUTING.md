@@ -84,13 +84,18 @@ lua-redis-wasm/
 - `npm run build:ts` - Build TypeScript only
 - `npm test` - Run all tests
 - `npm run test:skip-wasm` - Run tests without rebuilding WASM
+- `npm run lint` - Check TypeScript and JavaScript with ESLint (`eslint.config.mjs`)
+- `npm run format` - Format TypeScript, JavaScript and JSON with Prettier (`.prettierrc.json`)
+- `npm run format:check` - Check the formatting without changing files
+
+CI runs `lint` and `format:check` on every pull request.
 
 ## Coding Standards
 
 ### TypeScript
 
 - Use **TypeScript strict mode**
-- Follow **existing code style** (check `.editorconfig` if present)
+- Run `npm run format` and `npm run lint` before you commit; CI checks both
 - Use **meaningful variable names**
 - Add **JSDoc comments** for public APIs
 - Avoid `any` types where possible

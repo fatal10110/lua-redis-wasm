@@ -17,6 +17,11 @@ npm run build:ts        # TypeScript only (faster for TS changes)
 npm run build:wasm      # WASM only (in Docker; the image has Emscripten)
 npm run smoke           # Native C smoke tests (Docker)
 
+# Lint and format (CI runs lint and format:check)
+npm run lint            # ESLint
+npm run format          # Prettier, rewrites files
+npm run format:check    # Prettier, check only
+
 # Test
 npm test                # All tests; rebuilds WASM but not dist/, so run build:ts first (else the browser-bundle test is skipped or stale)
 npm run test:skip-wasm  # Run tests without rebuilding WASM

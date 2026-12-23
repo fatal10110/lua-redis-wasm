@@ -1,0 +1,4 @@
+{
+  "printWidth": 90,
+  "overrides": [{ "files": "test/**", "options": { "printWidth": 120 } }]
+}
